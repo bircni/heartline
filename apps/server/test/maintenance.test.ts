@@ -1,6 +1,8 @@
 import type { Maintenance } from '@heartline/shared';
 import type { Kysely } from 'kysely';
-import { afterEach, describe, expect, it } from 'vitest';
+// oxlint-disable-next-line import/default
+import rrulePkg from 'rrule';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDb } from '../src/db/index.ts';
 import { migrate, migrateTo } from '../src/db/migrations.ts';
 import { MaintenanceService } from '../src/services/maintenance.ts';
@@ -341,6 +343,63 @@ describe('maintenance scope', () => {
     expect(m.isActive('web')).toBe(false);
     expect(m.list()).toEqual([]);
     expect((await req(`/maintenance/${shared}`)).status).toBe(404);
+  });
+});
+
+describe('recurring window lookups', () => {
+  it('expands a rule once for many lookups instead of walking it from its start every time', async () => {
+    const { req, m } = await setup();
+    const now = Date.now();
+    const first = now - 400 * 24 * HOUR;
+    await req('/admin/maintenance', 'POST', {
+      title: 'Nightly',
+      startsAt: new Date(first).toISOString(),
+      endsAt: new Date(first + 30 * MIN).toISOString(),
+      recurrence: 'FREQ=DAILY',
+      notify: false,
+    });
+    const { RRule } = rrulePkg;
+    const walks = (['after', 'before', 'between'] as const).map((name) => vi.spyOn(RRule.prototype, name));
+    try {
+      // Checks, overview rows and the service trace each look at the windows.
+      for (let i = 0; i < 2_000; i++) m.isActive('web', now + i * 30_000);
+      expect((await req('/overview')).status).toBe(200);
+      expect((await req('/services/web?days=7')).status).toBe(200);
+      await m.tick(now);
+      expect(walks.reduce((n, s) => n + s.mock.calls.length, 0)).toBeLessThan(5);
+    } finally {
+      for (const s of walks) s.mockRestore();
+    }
+  });
+
+  it('keeps the occurrences around now while traces look back two months', async () => {
+    h = await harness(`${BASE_CONFIG}retention: { rawDays: 90 }\n`);
+    const cookie = await h.login();
+    const now = Date.now();
+    const first = now - 400 * 24 * HOUR;
+    await h.request('/api/v1/admin/maintenance', {
+      method: 'POST',
+      cookie,
+      json: {
+        title: 'Hourly',
+        startsAt: new Date(first).toISOString(),
+        endsAt: new Date(first + 10 * MIN).toISOString(),
+        recurrence: 'FREQ=HOURLY',
+        notify: false,
+      },
+    });
+    const to = new Date(now - 60 * 24 * HOUR).toISOString().slice(0, 10);
+    const { RRule } = rrulePkg;
+    const walks = (['after', 'before', 'between'] as const).map((name) => vi.spyOn(RRule.prototype, name));
+    try {
+      for (let i = 0; i < 5; i++) {
+        expect((await h.request(`/api/v1/services/web?days=1&to=${to}`)).status).toBe(200);
+        expect((await h.request('/api/v1/overview')).status).toBe(200);
+      }
+      expect(walks.reduce((n, s) => n + s.mock.calls.length, 0)).toBeLessThan(4);
+    } finally {
+      for (const s of walks) s.mockRestore();
+    }
   });
 });
 

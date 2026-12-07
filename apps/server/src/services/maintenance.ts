@@ -45,8 +45,8 @@ interface Window {
   status: MaintenanceStatus;
   startedAt: number | null;
   completedAt: number | null;
-  /** The parsed recurrence; null for one-off windows and for stored rules that cannot run. */
-  rule: Rule | null;
+  /** The occurrences of a recurring window; null for one-off windows and for stored rules that cannot run. */
+  schedule: Schedule | null;
 }
 
 /** Rules repeating more often than hourly would make lookups walk through thousands of occurrences. */
@@ -205,23 +205,103 @@ export function parseRecurrence(startsAt: number, recurrence: string): Rule {
   return rule;
 }
 
+/** Index of the first of the sorted `starts` after `at`, or at it with `inclusive`. */
+function search(starts: number[], at: number, inclusive: boolean): number {
+  let lo = 0;
+  let hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const s = starts[mid] as number;
+    if (s < at || (s === at && !inclusive)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** How far beyond the lookups a schedule expands its rule, so the next lookups find it ready. */
+const PAD_MS = 32 * 86_400_000;
+/** The longest range a schedule keeps expanded, e.g. from a trace a few months back to now. */
+const KEEP_MS = 400 * 86_400_000;
+
+/**
+ * The occurrences of a recurring window. rrule walks from DTSTART on every call, which gets slower the older
+ * the window is, so the starts are expanded once for a range around the lookups and searched from there.
+ */
+export class Schedule {
+  readonly length: number;
+  #rule: Rule;
+  #from = Infinity;
+  #to = -Infinity;
+  #starts: number[] = [];
+  /** The first start after `#to` (null: none for years); undefined until a lookup needs it. */
+  #later: number | null | undefined;
+
+  /** Throws a ValidationError for a rule that cannot run. */
+  constructor(startsAt: number, endsAt: number, recurrence: string) {
+    this.#rule = parseRecurrence(startsAt, recurrence);
+    this.length = endsAt - startsAt;
+  }
+
+  #cover(from: number, to: number): void {
+    if (from >= this.#from && to <= this.#to) return;
+    // Lookups alternate between now and a trace's range, so the range only grows, unless too far.
+    const keep = Math.max(to + PAD_MS, this.#to) - Math.min(from - PAD_MS, this.#from) <= KEEP_MS;
+    this.#from = keep ? Math.min(from - PAD_MS, this.#from) : from - PAD_MS;
+    this.#to = keep ? Math.max(to + PAD_MS, this.#to) : to + PAD_MS;
+    this.#starts = this.#rule.between(new Date(this.#from), new Date(this.#to), true).map((d) => d.getTime());
+    this.#later = undefined;
+  }
+
+  #span(start: number | null | undefined): { start: number; end: number } | null {
+    return start === null || start === undefined ? null : { start, end: start + this.length };
+  }
+
+  /** The occurrence active at `at`, or the next one after it. */
+  occurrence(at: number): { start: number; end: number } | null {
+    this.#cover(at - this.length, at);
+    const i = search(this.#starts, at - this.length, true);
+    if (i < this.#starts.length) return this.#span(this.#starts[i]);
+    if (this.#later === undefined) {
+      const [next] = this.#rule.between(
+        new Date(this.#to),
+        new Date(this.#to + FIRST_WITHIN_MS),
+        false,
+        (_, n) => n < 1,
+      );
+      this.#later = next ? next.getTime() : null;
+    }
+    return this.#span(this.#later);
+  }
+
+  /** The latest occurrence that started at or before `at`, looking back about a month past its length. */
+  lastStarted(at: number): { start: number; end: number } | null {
+    this.#cover(at - this.length - PAD_MS, at);
+    return this.#span(this.#starts[search(this.#starts, at, false) - 1]);
+  }
+
+  /** Starts of the occurrences that overlap `from` to `to`. */
+  starts(from: number, to: number): number[] {
+    this.#cover(from - this.length, to);
+    return this.#starts.slice(
+      search(this.#starts, from - this.length, false),
+      search(this.#starts, to, false),
+    );
+  }
+}
+
 /** The occurrence active at `at`, or the next one after it. */
 export function occurrence(
-  w: Pick<Window, 'startsAt' | 'endsAt' | 'recurrence' | 'rule'>,
+  w: Pick<Window, 'startsAt' | 'endsAt' | 'recurrence' | 'schedule'>,
   at: number,
 ): { start: number; end: number } | null {
-  const length = w.endsAt - w.startsAt;
   if (!w.recurrence) return w.endsAt > at ? { start: w.startsAt, end: w.endsAt } : null;
-  const next = w.rule?.after(new Date(at - length), true);
-  return next ? { start: next.getTime(), end: next.getTime() + length } : null;
+  return w.schedule?.occurrence(at) ?? null;
 }
 
 /** The latest occurrence that started at or before `at`. */
 function lastStarted(w: Window, at: number): { start: number; end: number } | null {
-  const length = w.endsAt - w.startsAt;
   if (!w.recurrence) return w.startsAt <= at ? { start: w.startsAt, end: w.endsAt } : null;
-  const prev = w.rule?.before(new Date(at), true);
-  return prev ? { start: prev.getTime(), end: prev.getTime() + length } : null;
+  return w.schedule?.lastStarted(at) ?? null;
 }
 
 /** When a one-off window covered its services: a start or end posted by hand wins over the plan. */
@@ -260,8 +340,8 @@ export class MaintenanceService {
   #windows: Window[] = [];
   #updates: (MaintenanceUpdateDto & { maintenanceId: string })[] = [];
   #occurrences = new Map<string, { startedAt: number | null; completedAt: number | null }>();
-  /** Parsed recurrences by start and rule, kept across reloads; null for a rule that cannot run. */
-  #rules = new Map<string, Rule | null>();
+  /** Schedules by times and rule, kept across reloads; null for a rule that cannot run. */
+  #schedules = new Map<string, Schedule | null>();
   /** Lead time of the reminder; 0 sends none. */
   reminderBeforeMs = 3_600_000;
   /** Whether the ops channels hear about maintenance. */
@@ -296,7 +376,7 @@ export class MaintenanceService {
     ]);
     if (seq < this.#reloadApplied) return;
     this.#reloadApplied = seq;
-    const rules = new Map<string, Rule | null>();
+    const schedules = new Map<string, Schedule | null>();
     this.#windows = rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -308,9 +388,11 @@ export class MaintenanceService {
       status: r.status as MaintenanceStatus,
       startedAt: r.started_at,
       completedAt: r.completed_at,
-      rule: r.recurrence ? this.#rule(r.id, r.title, r.starts_at, r.recurrence, rules) : null,
+      schedule: r.recurrence
+        ? this.#schedule(r.id, r.title, r.starts_at, r.ends_at, r.recurrence, schedules)
+        : null,
     }));
-    this.#rules = rules;
+    this.#schedules = schedules;
     this.#updates = updates.map((u) => ({
       id: u.id,
       maintenanceId: u.maintenance_id,
@@ -327,18 +409,19 @@ export class MaintenanceService {
     );
   }
 
-  #rule(
+  #schedule(
     id: string,
     title: string,
     startsAt: number,
+    endsAt: number,
     recurrence: string,
-    keep: Map<string, Rule | null>,
-  ): Rule | null {
-    const key = `${startsAt} ${recurrence}`;
-    let rule = this.#rules.get(key);
-    if (rule === undefined) {
+    keep: Map<string, Schedule | null>,
+  ): Schedule | null {
+    const key = `${startsAt} ${endsAt} ${recurrence}`;
+    let schedule = this.#schedules.get(key);
+    if (schedule === undefined) {
       try {
-        rule = parseRecurrence(startsAt, recurrence);
+        schedule = new Schedule(startsAt, endsAt, recurrence);
       } catch (error) {
         // Saved before rules were checked: running it could fail or stall every request.
         log.warn('ignoring a maintenance window whose recurrence cannot run; edit or delete it', {
@@ -346,11 +429,11 @@ export class MaintenanceService {
           title,
           error: (error as Error).message,
         });
-        rule = null;
+        schedule = null;
       }
     }
-    keep.set(key, rule);
-    return rule;
+    keep.set(key, schedule);
+    return schedule;
   }
 
   /** Whether `at` is within a window covering the service. */
@@ -369,14 +452,13 @@ export class MaintenanceService {
     const all: [number, number][] = [];
     for (const w of this.#windows) {
       if (w.services.length && !w.services.includes(monitorId)) continue;
-      if (!w.recurrence) {
+      if (w.schedule) {
+        const { length } = w.schedule;
+        for (const start of w.schedule.starts(from, to)) all.push([start, start + length]);
+      } else if (!w.recurrence) {
         const s = oneOffSpan(w);
         if (s.start <= to && s.end > from) all.push([s.start, s.end]);
-        continue;
       }
-      const length = w.endsAt - w.startsAt;
-      for (const d of w.rule?.between(new Date(from - length), new Date(to), true) ?? [])
-        all.push([d.getTime(), d.getTime() + length]);
     }
     all.sort((a, b) => a[0] - b[0]);
     const merged: [number, number][] = [];
