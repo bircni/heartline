@@ -419,6 +419,10 @@ the new value on every replica and restart them, at once or one by one. Then:
   refresh token;
 - API tokens and push URLs keep working.
 
+The container's default config, [`deploy/docker/status.yaml`](../deploy/docker/status.yaml), also reads
+`ADMIN_PASSWORD` (required), `ADMIN_EMAIL` (`admin@example.com`), `SITE_TITLE` (`Status`) and `TZ` (`UTC`,
+the site's time zone). A `status.yaml` of your own replaces it.
+
 ### Serving under a sub-path
 
 Give the path in `BASE_URL`, for example `BASE_URL=https://example.com/status`. The UI, API, sign-in and
