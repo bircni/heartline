@@ -39,9 +39,9 @@ The environment is minimal (`PATH`, `HOME`, `LANG`, `STATUS_MONITOR_ID` and the 
 are never passed on.
 
 Give args that hold credentials a name containing `token`, `secret` or `pass`, or `auth` or `key` as a
-word of its own (`bearer_token`, `db_password`, `basic_auth`, `api_key`): the status page shows the
-plugin and its other args, never these, and the admin area masks them. URLs in args are shown without
-user info and query string.
+word of its own (`bearer_token`, `db_password`, `basic_auth`, `api_key`): signed-in users see the plugin
+and its other args on the status page, never these, and the admin area masks them. URLs in args are
+shown without user info and query string. Anonymous visitors see the plugin's name only.
 
 ## Result
 

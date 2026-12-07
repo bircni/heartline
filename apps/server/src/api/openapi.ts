@@ -282,7 +282,8 @@ const schemas: Record<string, Schema> = {
       ref('ServiceSummary'),
       obj({
         target: str({
-          description: 'Where the check goes, without credentials, query string or secret plugin args',
+          description:
+            'Where the check goes, without credentials, query string or secret plugin args; plugins without args for anonymous visitors',
         }),
         intervalMs: int(),
         lastCheckedAt: nullable(ts()),

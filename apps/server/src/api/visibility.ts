@@ -54,12 +54,17 @@ export function redactService<T extends ServiceSummary | ServiceDetail>(s: T, vi
 }
 
 /**
- * Check messages are raw error text (internal addresses, upstream responses, plugin output); anonymous
- * visitors see each check's status only.
+ * Check messages are raw error text (internal addresses, upstream responses, plugin output), and plugin args
+ * are free-form (connection strings, keys under any name); anonymous visitors see each check's status and
+ * the plugin only (`describeTarget` puts its name first).
  */
 export function redactChecks(d: ServiceDetail, vis: SoftwareVisibility): ServiceDetail {
   if (vis === 'full') return d;
-  return { ...d, checks: d.checks.map((c) => ({ ...c, message: null })) };
+  return {
+    ...d,
+    target: d.kind === 'plugin' ? d.target.replace(/ .*/s, '') : d.target,
+    checks: d.checks.map((c) => ({ ...c, message: null })),
+  };
 }
 
 export function redactOverview(o: Overview, vis: SoftwareVisibility): Overview {

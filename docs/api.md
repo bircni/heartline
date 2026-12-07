@@ -14,7 +14,8 @@ Public (or for any signed-in user when `site.public: false`):
 
 - `GET /api/v1/site`, `GET /api/v1/me`, `GET /api/v1/version`
 - `GET /api/v1/overview?days=90`, `GET /api/v1/services/:id?days=30`; add `&to=YYYY-MM-DD` to end the
-  range on an earlier day (site time zone). Check messages are `null` for anonymous visitors.
+  range on an earlier day (site time zone). For anonymous visitors check messages are `null` and a plugin
+  target is the plugin's name only.
 - `GET /api/v1/incidents?limit=50` (1 to 200) with optional `state=open|resolved`, `q` (title text),
   `impact`, `service`; a full page sends `X-Next-Cursor`, pass it as `before` for the next one.
   `GET /api/v1/incidents/:id`, `GET /api/v1/maintenance?state=active|upcoming|past`,

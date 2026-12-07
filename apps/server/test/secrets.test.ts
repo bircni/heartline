@@ -68,13 +68,20 @@ describe('monitor secrets', () => {
   it('shows visitors where a check goes without its credentials', async () => {
     const web = (await (await h.request('/api/v1/services/web')).json()) as ServiceDetail;
     expect(web.target).toBe('http://127.0.0.1:1/health');
+    // Plugin args are free-form (`conninfo: "host=db password=…"`, a key under any name): the plugin only.
     const queue = (await (await h.request('/api/v1/services/queue')).json()) as ServiceDetail;
-    expect(queue.target).toBe(
-      'echo-json status=up dsn=postgres://db.internal/app oauth_url=https://login.example/authorize replicas=mongodb://db1:27017,db2:27017/app',
-    );
+    expect(queue.target).toBe('echo-json');
     const feed = (await (await h.request('/api/v1/services/feed')).json()) as ServiceDetail;
     expect(feed.target).toBe('https://status.example/feed.xml');
     for (const s of SECRETS) expect(JSON.stringify([web, queue, feed])).not.toContain(s);
+
+    // Signed-in users see the args, without those named like credentials.
+    const cookie = await h.login(VIEWER.email, VIEWER.password);
+    const signedIn = (await (await h.request('/api/v1/services/queue', { cookie })).json()) as ServiceDetail;
+    expect(signedIn.target).toBe(
+      'echo-json status=up dsn=postgres://db.internal/app oauth_url=https://login.example/authorize replicas=mongodb://db1:27017,db2:27017/app',
+    );
+    for (const s of SECRETS) expect(signedIn.target).not.toContain(s);
   });
 
   it('keeps URL credentials out of check messages', async () => {
