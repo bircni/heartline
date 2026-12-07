@@ -75,6 +75,11 @@ describe('config', () => {
     expect(() => parseConfig(yaml)).toThrow(/duplicate monitor id "a"[\s\S]*|unknown notifier "nope"/);
   });
 
+  it('rejects an unknown time zone', () => {
+    expect(() => parseConfig('site: { timezone: Europe/Berln }')).toThrow(/site\.timezone/);
+    expect(parseConfig('site: { timezone: America/New_York }').site.timezone).toBe('America/New_York');
+  });
+
   it('rejects invalid monitor ids', () => {
     expect(monitorSpecSchema.safeParse({ id: 'Bad Id', name: 'x', type: 'icmp', host: 'h' }).success).toBe(
       false,

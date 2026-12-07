@@ -54,6 +54,16 @@ const linkUrl = z
   .regex(/^(https?:\/\/|mailto:|\/)/i, 'must start with https://, http://, mailto: or /');
 const siteLinkSchema = z.object({ label: z.string().min(1).max(60), url: linkUrl });
 
+/** Days, ranges and every time on the page are computed with Intl, which throws on an unknown zone. */
+function isTimeZone(zone: string): boolean {
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const groupIdSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,59}$/, 'lowercase letters, digits and dashes');
@@ -77,7 +87,10 @@ export const configSchema = z
       .object({
         title: z.string().default('Status'),
         description: z.string().optional(),
-        timezone: z.string().default('UTC'),
+        timezone: z
+          .string()
+          .refine(isTimeZone, 'unknown time zone; use an IANA name such as Europe/Berlin')
+          .default('UTC'),
         logoUrl: z.string().optional(),
         /** Icon in the browser tab; the heartline icon by default. */
         faviconUrl: z.string().optional(),

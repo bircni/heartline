@@ -12,7 +12,7 @@ updates. [`status.example.yaml`](../status.example.yaml) is a complete starting 
 site:
   title: Homelab status
   description: Availability of self-hosted services
-  timezone: Europe/Berlin # days, ranges, reports and every time shown on the page follow this zone
+  timezone: Europe/Berlin # IANA name; days, ranges, reports and every time on the page follow it
   # baseUrl: https://status.example.com   # defaults to BASE_URL
   # logoUrl: https://example.com/logo.svg
   # faviconUrl: https://example.com/favicon.png   # browser tab icon
