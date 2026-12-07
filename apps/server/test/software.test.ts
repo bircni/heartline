@@ -9,7 +9,7 @@ import { parseCycles, resolveCycle } from '../src/software/sources/endoflife.ts'
 import { parseKev } from '../src/software/sources/kev.ts';
 import { canonicalId, mergeVulns } from '../src/software/sources/merge.ts';
 import { type NvdCve, cveAffects, parseNvdResponse } from '../src/software/sources/nvd.ts';
-import { fixedAfter, matchedRange, parseOsvQuery } from '../src/software/sources/osv.ts';
+import { fixedAfter, matchedRange, parseOsvQuery, parseOsvVuln } from '../src/software/sources/osv.ts';
 import { parseReleases, parseTags, pickLatest } from '../src/software/sources/releases.ts';
 import { URGENCY_RANK, computeUrgency } from '../src/software/urgency.ts';
 import {
@@ -42,7 +42,12 @@ describe('version strings', () => {
     expect(cleanVersion('"1.33.2"')).toBe('1.33.2');
   });
   it('parses pre-releases and odd shapes', () => {
-    expect(parseVersion('1.24.0-rc1')).toEqual({ parts: [1, 24, 0], pre: ['rc', 1], raw: '1.24.0-rc1' });
+    expect(parseVersion('1.24.0-rc1')).toEqual({
+      parts: [1, 24, 0],
+      pre: ['rc', 1],
+      post: null,
+      raw: '1.24.0-rc1',
+    });
     expect(parseVersion('RELEASE.2025-01-20T14-49-07Z').parts).toEqual([2025, 1, 20, 14, 49, 7]);
   });
   it('compares tolerantly', () => {
@@ -54,6 +59,18 @@ describe('version strings', () => {
       ['2.0.0', '1.99.99', 1],
       ['1.2.3.4', '1.2.3', 1],
       ['1.22.0+gitea', '1.22.0', 0],
+      ['1.0a1', '1.0', -1],
+      // Vendor builds are the release they are built from; post-releases come after it.
+      ['v1.30.4-eks-a737599', '1.30.4', 0],
+      ['v1.30.5-gke.1014001', '1.30.5', 0],
+      ['v1.30.4-eks-a737599', '1.30.5', -1],
+      ['1.0.post1', '1.0', 1],
+      ['1.0.post1', '1.0.post2', -1],
+      ['1.0.post1', '1.1', -1],
+      ['1.1.1w', '1.1.1', 1],
+      ['1.1.1w', '1.1.1v', 1],
+      ['1.1.1w', '1.1.2', -1],
+      ['9.6p1', '9.6', 1],
     ];
     for (const [a, b, want] of cases) expect(compareVersions(a, b), `${a} vs ${b}`).toBe(want);
   });
@@ -213,6 +230,10 @@ describe('catalog and probes', () => {
   });
 });
 
+/** An OSV advisory that affects everything before `fixed`. */
+const fixedIn = (fixed: string) =>
+  parseOsvVuln({ affected: [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }] });
+
 describe('intel parsers', () => {
   const osv = parseOsvQuery(fixture('osv-query-gitea.json'));
   it('parses OSV vulns with scores and ranges', () => {
@@ -225,6 +246,13 @@ describe('intel parsers', () => {
     expect(gitOnly.ranges).toEqual([]);
     expect(gitOnly.unsupportedRangesOnly).toBe(true);
     expect(matchedRange(gitOnly, '1.22.0')).toBeNull();
+  });
+  it('counts vendor and post-release builds as patched', () => {
+    expect(matchedRange(fixedIn('1.30.4'), 'v1.30.4-eks-a737599')).toBeNull();
+    expect(matchedRange(fixedIn('1.30.4'), 'v1.30.3-eks-a737599')).not.toBeNull();
+    expect(matchedRange(fixedIn('2.0.1.post1'), '2.0.1')).not.toBeNull();
+    expect(matchedRange(fixedIn('1.1.1w'), '1.1.1v')).not.toBeNull();
+    expect(matchedRange(fixedIn('1.1.1w'), '1.1.1w')).toBeNull();
   });
   it('matches ranges client-side', () => {
     const [rce, redirect] = osv as [(typeof osv)[0], (typeof osv)[0]];

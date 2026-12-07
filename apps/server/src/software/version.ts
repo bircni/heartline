@@ -4,8 +4,15 @@ export interface ParsedVersion {
   parts: number[];
   /** Pre-release segments (`rc1` → ['rc', 1]); null for a final release. */
   pre: (string | number)[] | null;
+  /** Post-release segments (`.post1` → ['post', 1], OpenSSL `1.1.1w` → ['w']); these sort after the release. */
+  post: (string | number)[] | null;
   raw: string;
 }
+
+/** Vendor builds of a Kubernetes release (`v1.30.4-eks-a737599`, `v1.30.5-gke.1014001`) count as that release. */
+const VENDOR = new Set(['eks', 'gke']);
+/** PEP 440 `1.0.post1`, OpenSSH `9.6p1`. */
+const POST = new Set(['post', 'p']);
 
 /** Reads `a.b.0.c` style paths; array indexes are numeric segments. An empty path is the root. */
 export function readPath(value: unknown, path: string): unknown {
@@ -37,27 +44,27 @@ export function parseVersion(input: string): ParsedVersion {
   if (!m) {
     // No leading numeric run: fall back to every numeric run (MinIO RELEASE.2025-01-20T14-49-07Z).
     const nums = raw.match(/\d+/g) ?? [];
-    return { parts: nums.map(Number), pre: null, raw };
+    return { parts: nums.map(Number), pre: null, post: null, raw };
   }
   const parts = (m[1] as string).split('.').map(Number);
-  let rest = m[2] as string;
+  const rest = m[2] as string;
+  const suffix = rest.replace(/^[-.]/, '');
   let pre: (string | number)[] | null = null;
-  if (rest) {
-    rest = rest.replace(/^[-.]/, '');
-    if (rest) {
-      pre = rest
-        .split(/[.-]/)
-        .flatMap((seg) => seg.match(/\d+|[A-Za-z]+/g) ?? [])
-        .map((s) => (/^\d+$/.test(s) ? Number(s) : s.toLowerCase()));
-    }
+  let post: (string | number)[] | null = null;
+  if (suffix) {
+    const segs = suffix
+      .split(/[.-]/)
+      .flatMap((seg) => seg.match(/\d+|[A-Za-z]+/g) ?? [])
+      .map((s) => (/^\d+$/.test(s) ? Number(s) : s.toLowerCase()));
+    const head = typeof segs[0] === 'string' ? segs[0] : '';
+    // A lone letter right after the number is an OpenSSL patch letter (`1.1.1w`), not an alpha.
+    if (POST.has(head) || /^[a-z]$/i.test(rest)) post = segs;
+    else if (!VENDOR.has(head)) pre = segs;
   }
-  return { parts, pre, raw };
+  return { parts, pre, post, raw };
 }
 
-function comparePre(a: (string | number)[] | null, b: (string | number)[] | null): number {
-  if (a === null && b === null) return 0;
-  if (a === null) return 1; // release > pre-release
-  if (b === null) return -1;
+function compareSegments(a: (string | number)[], b: (string | number)[]): number {
   const n = Math.max(a.length, b.length);
   for (let i = 0; i < n; i++) {
     const x = a[i];
@@ -73,7 +80,13 @@ function comparePre(a: (string | number)[] | null, b: (string | number)[] | null
   return 0;
 }
 
-/** Tolerant semver-ish comparison: `1.24` equals `1.24.0`, `1.24.0-rc1` is older than `1.24.0`. */
+/** Pre-releases sort before the release, post-releases after it. */
+const stage = (v: ParsedVersion): number => (v.pre ? 0 : v.post ? 2 : 1);
+
+/**
+ * Tolerant semver-ish comparison: `1.24` equals `1.24.0`, `1.24.0-rc1` is older than `1.24.0`,
+ * `1.0.post1` and `1.1.1w` are newer than `1.0` and `1.1.1`.
+ */
 export function compareVersions(a: string, b: string): -1 | 0 | 1 {
   const pa = parseVersion(a);
   const pb = parseVersion(b);
@@ -83,8 +96,9 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 {
     const y = pb.parts[i] ?? 0;
     if (x !== y) return x < y ? -1 : 1;
   }
-  const pre = comparePre(pa.pre, pb.pre);
-  return pre < 0 ? -1 : pre > 0 ? 1 : 0;
+  if (stage(pa) !== stage(pb)) return stage(pa) < stage(pb) ? -1 : 1;
+  const c = compareSegments(pa.pre ?? pa.post ?? [], pb.pre ?? pb.post ?? []);
+  return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
 
 /** True when `cycle` (e.g. `1.24` or `16`) is a numeric prefix of `version`. */
