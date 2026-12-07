@@ -132,7 +132,10 @@ const schemas: Record<string, Schema> = {
     lastError: nullable(str()),
   }),
   Me: obj({ id: str(), name: str(), email: str(), role: en(ROLES), image: nullable(str()) }),
-  AppVersion: obj({ name: str(), version: str(), node: str() }),
+  AppVersion: obj(
+    { name: str(), version: str(), node: str({ description: 'Only for signed-in users and API tokens' }) },
+    ['name', 'version'],
+  ),
   DayBar: obj({
     day: str({ format: 'date' }),
     state: en(DAY_STATE),

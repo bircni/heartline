@@ -104,7 +104,8 @@ export interface CatalogEntryDto {
 export interface AppVersion {
   name: string;
   version: string;
-  node: string;
+  /** The Node.js version; only for signed-in users and API tokens. */
+  node?: string;
 }
 
 /**

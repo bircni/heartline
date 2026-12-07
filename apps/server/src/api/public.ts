@@ -306,7 +306,9 @@ export function bootstrapRoutes(app: AppContext) {
     return c.json(boot);
   });
   r.get('/version', (c) => {
-    const v: AppVersion = { name: APP_NAME, version: APP_VERSION, node: process.versions.node };
+    const v: AppVersion = { name: APP_NAME, version: APP_VERSION };
+    // The exact runtime only helps anonymous visitors find a missed Node.js security release.
+    if (c.get('principal')) v.node = process.versions.node;
     return c.json(v);
   });
   r.get('/me', async (c) => {

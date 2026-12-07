@@ -1,4 +1,4 @@
-import type { Incident, Maintenance, Overview, ServiceDetail } from '@heartline/shared';
+import type { AppVersion, Incident, Maintenance, Overview, ServiceDetail } from '@heartline/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../src/config/load.ts';
 import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
@@ -34,10 +34,14 @@ describe('OpenAPI', () => {
     expect(await docs.text()).toContain('/api/v1/software');
   });
 
-  it('reports its own version', async () => {
-    const v = (await (await h.request('/api/v1/version')).json()) as { name: string; version: string };
+  it('reports its own version, and the Node.js one only to signed-in users', async () => {
+    const v = (await (await h.request('/api/v1/version')).json()) as AppVersion;
     expect(v.name).toBe('heartline');
     expect(v.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(v.node).toBeUndefined();
+    const cookie = await h.login();
+    const signedIn = (await (await h.request('/api/v1/version', { cookie })).json()) as AppVersion;
+    expect(signedIn.node).toBe(process.versions.node);
   });
 });
 

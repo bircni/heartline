@@ -18,7 +18,7 @@ management, are not served and answer `404`.
 
 Public (or for any signed-in user when `site.public: false`):
 
-- `GET /api/v1/site`, `GET /api/v1/me`, `GET /api/v1/version`
+- `GET /api/v1/site`, `GET /api/v1/me`, `GET /api/v1/version` (the Node.js version only when signed in)
 - `GET /api/v1/overview?days=90`, `GET /api/v1/services/:id?days=30`; add `&to=YYYY-MM-DD` to end the
   range on an earlier day (site time zone). For anonymous visitors check messages are `null` and a plugin
   target is the plugin's name only.
