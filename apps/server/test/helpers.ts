@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -266,4 +267,87 @@ export async function mcpStatus(h: Harness, token: string): Promise<number> {
   });
   await res.body?.cancel();
   return res.status;
+}
+
+export interface StubIdp {
+  discoveryUrl: string;
+  /** What the userinfo endpoint answers for the next sign-in. */
+  profile: Record<string, unknown>;
+  close: () => Promise<void>;
+}
+
+/** A minimal OpenID provider: discovery, a token endpoint and userinfo answering `profile`. */
+export async function stubIdp(): Promise<StubIdp> {
+  let base = '';
+  const idp: StubIdp = {
+    discoveryUrl: '',
+    profile: {},
+    close: async () => {
+      server.close();
+      await once(server, 'close');
+    },
+  };
+  const server = createHttpServer((req, res) => {
+    const reply = (body: unknown) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(body));
+    };
+    const path = new URL(req.url ?? '/', base).pathname;
+    if (path === '/.well-known/openid-configuration')
+      return reply({
+        issuer: base,
+        authorization_endpoint: `${base}/authorize`,
+        token_endpoint: `${base}/token`,
+        userinfo_endpoint: `${base}/userinfo`,
+        id_token_signing_alg_values_supported: ['RS256'],
+      });
+    if (path === '/token')
+      return reply({
+        access_token: 'idp-access-token',
+        refresh_token: 'idp-refresh-token',
+        token_type: 'Bearer',
+      });
+    if (path === '/userinfo') return reply(idp.profile);
+    res.statusCode = 404;
+    res.end();
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  idp.discoveryUrl = `${base}/.well-known/openid-configuration`;
+  return idp;
+}
+
+/** `BASE_CONFIG` with an OIDC provider `idp`; `mapping` sets its roles and default role. */
+export function oidcConfig(
+  idp: StubIdp,
+  mapping = 'roles: { ops: editor, owners: admin }, defaultRole: none',
+): string {
+  return `${BASE_CONFIG}  oidc:
+    - { id: idp, name: IdP, discoveryUrl: "${idp.discoveryUrl}", clientId: client, clientSecret: secret, ${mapping} }
+`;
+}
+
+/**
+ * Signs in through an OIDC provider with the stub's current profile. Returns where better-auth sends the
+ * browser (`/admin`, or `/login?error=…` when refused) and the session cookie (empty when refused).
+ */
+export async function oidcSignIn(
+  h: Harness,
+  provider = 'idp',
+): Promise<{ location: string; cookie: string }> {
+  const start = await h.request('/api/auth/sign-in/social', {
+    method: 'POST',
+    json: { provider, callbackURL: '/admin', errorCallbackURL: '/login' },
+  });
+  if (start.status !== 200) throw new Error(`sign-in did not start: ${start.status} ${await start.text()}`);
+  const state = new URL((await start.json()).url).searchParams.get('state');
+  const callback = await h.request(`/api/auth/callback/${provider}?code=code&state=${state}`, {
+    cookie: cookiesOf(start),
+  });
+  const cookie = callback.headers
+    .getSetCookie()
+    .filter((c) => c.startsWith('heartline.session_token=') && !/max-age=0/i.test(c))
+    .map((c) => c.split(';')[0])
+    .join('; ');
+  return { location: callback.headers.get('location') ?? '', cookie };
 }

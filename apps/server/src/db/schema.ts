@@ -180,6 +180,8 @@ export interface AccountTable {
   userId: string;
   providerId: string;
   accountId: string;
+  accessToken: string | null;
+  refreshToken: string | null;
 }
 
 export interface MonitorSoftwareTable {

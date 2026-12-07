@@ -25,6 +25,7 @@ auth:
 To set this up in Gitea, go to _Site administration → Applications_ (or a user or org) and create an
 OAuth2 application with the redirect URI `https://status.example.com/api/auth/callback/gitea`.
 Roles are re-evaluated on every sign-in, and role mappings follow config reloads. Adding or removing a provider needs a restart.
+heartline only reads who signed in; it does not keep the provider's access or refresh tokens.
 
 ## MCP
 

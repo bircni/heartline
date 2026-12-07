@@ -6,6 +6,7 @@ import {
   type Auth,
   createAuth,
   dropUnreadableSigningKeys,
+  forgetIdpTokens,
   mcpAvailable,
   migrateAuth,
   seedUsers,
@@ -68,6 +69,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   const db = opts.db ?? openDb(env.databaseUrl);
   await migrate(db.kysely);
   await migrateAuth(env, config, db);
+  await forgetIdpTokens(db);
 
   const auth: Auth = createAuth(env, config, db, opts.devOrigins, () => config);
   if (mcpAvailable(env)) await dropUnreadableSigningKeys(auth);

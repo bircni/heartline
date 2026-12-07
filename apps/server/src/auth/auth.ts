@@ -80,6 +80,16 @@ export function authOptions(
       },
     },
     databaseHooks: {
+      // Only who signed in matters. The IdP's access and refresh tokens could call its API, so they are not
+      // kept. The ID token only names the user; signing out passes it to the IdP's logout as id_token_hint.
+      account: {
+        create: {
+          before: async (account) => ({ data: { ...account, accessToken: null, refreshToken: null } }),
+        },
+        update: {
+          before: async (account) => ({ data: { ...account, accessToken: null, refreshToken: null } }),
+        },
+      },
       user: {
         create: {
           before: async (user) => {
@@ -228,6 +238,15 @@ export async function dropUnreadableSigningKeys(auth: Auth): Promise<void> {
     dropped++;
   }
   if (dropped) log.warn('AUTH_SECRET changed: replaced the MCP signing key', { keys: dropped });
+}
+
+/** Clears the IdP tokens that earlier versions kept on OIDC accounts. */
+export async function forgetIdpTokens(db: Db): Promise<void> {
+  await db.kysely
+    .updateTable('account')
+    .set({ accessToken: null, refreshToken: null })
+    .where((eb) => eb.or([eb('accessToken', 'is not', null), eb('refreshToken', 'is not', null)]))
+    .execute();
 }
 
 /** Creates or updates the users listed in status.yaml (role and password follow the config). */
