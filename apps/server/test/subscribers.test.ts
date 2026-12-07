@@ -198,6 +198,8 @@ describe('subscribers', () => {
       (await h.request('/api/v1/subscribers/me', { headers: { 'x-subscriber-token': forged } })).status,
     ).toBe(400);
     await expect(h.runtime.subscribers.confirm(token, Date.now() + 2 * 3_600_000)).rejects.toThrow(/expired/);
+    for (const json of [null, { token: 5 }, {}])
+      expect((await h.request('/api/v1/subscribers/confirm', { method: 'POST', json })).status).toBe(400);
 
     const { manageToken } = await h.runtime.subscribers.confirm(token);
     expect(

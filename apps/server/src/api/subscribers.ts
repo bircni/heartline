@@ -1,11 +1,13 @@
 import { subscribeSchema, subscriberPrefsSchema } from '@heartline/shared';
 import { type Context, Hono } from 'hono';
+import { z } from 'zod';
 import { type Vars, requireScope } from '../auth/principal.ts';
 import type { AppContext } from '../context.ts';
 import { body } from './errors.ts';
 import { rateLimit } from './rate-limit.ts';
 
 const tokenOf = (c: Context) => c.req.header('x-subscriber-token') ?? c.req.query('t');
+const confirmSchema = z.object({ token: z.string().max(500).optional() });
 
 /**
  * Links in subscriber e-mails: confirm, manage and unsubscribe. The signed token is the credential, so they
@@ -16,7 +18,7 @@ export function subscriberLinkRoutes(app: AppContext) {
   const r = new Hono<Vars>();
   const limit = rateLimit(app, 'subscribe', { shared: true, bucket: () => app.config().rateLimit.subscribe });
   r.post('/subscribers/confirm', async (c) =>
-    c.json(await app.subscribers.confirm(tokenOf(c) ?? (await c.req.json().catch(() => ({}))).token)),
+    c.json(await app.subscribers.confirm(tokenOf(c) ?? (await body(c, confirmSchema)).token)),
   );
   r.get('/subscribers/me', async (c) => c.json(await app.subscribers.me(tokenOf(c))));
   r.patch('/subscribers/me', async (c) =>
