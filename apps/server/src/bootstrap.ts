@@ -9,6 +9,7 @@ import {
   forgetIdpTokens,
   mcpAvailable,
   migrateAuth,
+  pruneOAuthClients,
   seedUsers,
 } from './auth/auth.ts';
 import { TokenService } from './auth/tokens.ts';
@@ -141,6 +142,15 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
         ),
     },
   );
+
+  if (mcpAvailable(env))
+    scheduler.housekeepingTasks.push({
+      name: 'OAuth clients',
+      run: async (now) => {
+        const pruned = await pruneOAuthClients(db, now);
+        if (pruned) log.info('removed OAuth clients that were never used', { clients: pruned });
+      },
+    });
 
   const site = (): SiteInfo => ({
     title: config.site.title,

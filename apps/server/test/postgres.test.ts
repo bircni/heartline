@@ -4,7 +4,7 @@ import { type Overview, monitorSpecSchema } from '@heartline/shared';
 import { Kysely, PGliteDialect, sql } from 'kysely';
 import type pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { revokeAccess } from '../src/auth/auth.ts';
+import { pruneOAuthClients, revokeAccess } from '../src/auth/auth.ts';
 import { parseConfig } from '../src/config/load.ts';
 import type { Db } from '../src/db/index.ts';
 import { openDb } from '../src/db/index.ts';
@@ -99,8 +99,18 @@ async function exercise(db: Db) {
       '/admin/audit?before=1e30',
     ])
       expect([path, (await h.request(`/api/v1${path}`, { cookie })).status]).toEqual([path, 200]);
-    // Signing a user out everywhere finds the OAuth provider's camelCase tables and deletes from them.
+    // Queries on the OAuth provider's tables, whose names and columns are camelCase.
     const mcp = await mcpOAuth(h);
+    await h.request('/api/auth/oauth2/register', {
+      method: 'POST',
+      json: {
+        client_name: 'unused',
+        redirect_uris: ['http://127.0.0.1:1/cb'],
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    expect(await pruneOAuthClients(db, t + 2 * 86_400_000)).toBe(1);
+    // Signing a user out everywhere finds those tables and deletes from them.
     expect(
       await revokeAccess(db, (await (await h.request('/api/v1/me', { cookie })).json()).id),
     ).toBeGreaterThan(0);

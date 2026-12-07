@@ -139,7 +139,7 @@ export const configSchema = z
         enabled: z.boolean().default(true),
         /** Anonymous reads of the public API, feeds and badges, per client IP and replica. */
         public: rateBucketSchema.default({ max: 300, window: 60_000 }),
-        /** Sign-in and client registration attempts per client IP, shared by all replicas. */
+        /** Sign-in attempts and OAuth client registrations and fetches per client IP, shared by all replicas. */
         auth: rateBucketSchema.default({ max: 10, window: 60_000 }),
         /** Push monitor reports per client IP, shared by all replicas. */
         push: rateBucketSchema.default({ max: 120, window: 60_000 }),

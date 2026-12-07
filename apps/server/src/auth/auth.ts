@@ -126,6 +126,13 @@ export function authOptions(
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/sign-in/email' && !liveConfig().auth.local)
           throw new APIError('FORBIDDEN', { message: 'Password sign-in is turned off on this status page.' });
+        // Anyone can register a client, and the consent page shows its name.
+        const name: unknown = ctx.path === '/oauth2/register' ? ctx.body?.client_name : undefined;
+        if (typeof name === 'string' && name.length > MAX_CLIENT_NAME)
+          throw new APIError('BAD_REQUEST', {
+            error: 'invalid_client_metadata',
+            error_description: `client_name must be at most ${MAX_CLIENT_NAME} characters`,
+          });
       }),
     },
     // An IdP vouching for an e-mail address must not take over the user that has it here.
@@ -322,6 +329,43 @@ export async function revokeAccess(db: Db, userId: string): Promise<number> {
     if (tables.has(table))
       results.push(await db.kysely.deleteFrom(table).where('userId', '=', userId).executeTakeFirst());
   return results.reduce((n, r) => n + Number(r.numDeletedRows), 0);
+}
+
+const MAX_CLIENT_NAME = 100;
+
+/**
+ * Deletes OAuth clients that registered more than a day ago and were never allowed: registration is open to
+ * anyone, so unused clients would pile up. A client that is still used keeps its consent or tokens.
+ */
+export async function pruneOAuthClients(db: Db, now = Date.now()): Promise<number> {
+  const unused = await db.kysely
+    .selectFrom('oauthClient as c')
+    .select(['c.clientId', 'c.createdAt'])
+    .where(({ exists, not, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('oauthConsent as g')
+            .select('g.id')
+            .whereRef('g.clientId', '=', 'c.clientId')
+            .union(
+              selectFrom('oauthRefreshToken as g').select('g.id').whereRef('g.clientId', '=', 'c.clientId'),
+            )
+            .union(
+              selectFrom('oauthAccessToken as g').select('g.id').whereRef('g.clientId', '=', 'c.clientId'),
+            ),
+        ),
+      ),
+    )
+    .execute();
+  const ids = unused
+    .filter((c) => new Date(c.createdAt as string | number | Date).getTime() < now - 86_400_000)
+    .map((c) => c.clientId);
+  for (let i = 0; i < ids.length; i += 500)
+    await db.kysely
+      .deleteFrom('oauthClient')
+      .where('clientId', 'in', ids.slice(i, i + 500))
+      .execute();
+  return ids.length;
 }
 
 /** Clears the IdP tokens that earlier versions kept on OIDC accounts. */

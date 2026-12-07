@@ -62,6 +62,8 @@ claude mcp add --transport http status https://status.example.com/mcp
 
 The client registers itself, opens the browser to sign in (Gitea or local), and asks for consent. Access
 is the lower of your role and the granted scopes (`status:read`, `status:write`, `status:admin`).
+Registration is open to anyone, so a client that nobody allowed within a day is removed again, and client
+names are at most 100 characters.
 Headless clients send `Authorization: Bearer hl_…` with an API token from the admin area.
 
 MCP authorization requires HTTPS, so MCP is only available when `BASE_URL` is `https://…` (or a

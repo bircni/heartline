@@ -54,6 +54,38 @@ export const AUTH_ROUTES = [
 const AUTH_ROUTE = new RegExp(
   `^/api/auth/(${AUTH_ROUTES.map((r) => r.replaceAll('.', '\\.').replaceAll(':id', '[^/]+')).join('|')})$`,
 );
+/** The JSON object in `text`, or an empty one. */
+const objectOf = (text: string): Record<string, unknown> => {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * OAuth requests that name their client by URL, in the query or body, in Basic credentials or in a client
+ * assertion: the server fetches and stores that client's metadata document.
+ */
+async function fetchesClient(c: Context<Vars>): Promise<boolean> {
+  if (!c.req.path.startsWith('/api/auth/oauth2/')) return false;
+  const ids: unknown[] = [c.req.query('client_id')];
+  const basic = /^basic +(\S+)/i.exec(c.req.header('authorization') ?? '')?.[1];
+  if (basic) ids.push(Buffer.from(basic, 'base64').toString().split(':')[0]);
+  if (c.req.method === 'POST') {
+    // A copy: better-auth reads the body itself.
+    const text = await c.req.raw.clone().text();
+    const body = c.req.header('content-type')?.includes('json')
+      ? objectOf(text)
+      : Object.fromEntries(new URLSearchParams(text));
+    const assertion = typeof body.client_assertion === 'string' ? body.client_assertion.split('.')[1] : '';
+    const claims = objectOf(Buffer.from(assertion ?? '', 'base64url').toString());
+    ids.push(body.client_id, claims.iss, claims.sub);
+  }
+  // Basic credentials carry the id form-encoded.
+  return ids.some((id) => typeof id === 'string' && /^https?(:\/\/|%3a%2f%2f)/i.test(id));
+}
 
 /** A request path without BASE_URL's sub-path; proxies differ in whether they strip it, so both work. */
 export function stripBasePath(path: string, prefix: string): string {
@@ -87,11 +119,12 @@ export function createApp(app: AppContext) {
     }
   });
 
-  // Sign-in and OAuth client registration: a shared limit per IP against password guessing and spam.
+  // Sign-in and OAuth clients registering or fetched: a shared limit per IP against password guessing and spam.
   const authLimit = rateLimit(app, 'auth', { shared: true });
   h.use('/api/auth/*', async (c, next) => {
     if (!AUTH_ROUTE.test(c.req.path)) return c.json({ error: 'not found' }, 404);
-    return c.req.method === 'POST' && AUTH_LIMITED.test(c.req.path) ? authLimit(c, next) : next();
+    const limited = (c.req.method === 'POST' && AUTH_LIMITED.test(c.req.path)) || (await fetchesClient(c));
+    return limited ? authLimit(c, next) : next();
   });
   // better-auth: sessions, OAuth logins, the OAuth 2.1 provider for MCP and its discovery documents.
   h.on(['GET', 'POST'], '/api/auth/*', (c) => app.auth.handler(authRequest(c.req.raw)));

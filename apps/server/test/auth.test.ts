@@ -374,3 +374,105 @@ describe('users from status.yaml', () => {
     ).toBe(204);
   });
 });
+
+const register = (clientName: string) =>
+  h!.request('/api/auth/oauth2/register', {
+    method: 'POST',
+    json: {
+      client_name: clientName,
+      redirect_uris: ['http://127.0.0.1:43210/callback'],
+      token_endpoint_auth_method: 'none',
+    },
+  });
+
+/** A client id that is a metadata URL. */
+const url = (i: number) => `https://client.example/mcp/${i}`;
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+
+describe('OAuth clients', () => {
+  it('have a name of at most 100 characters', async () => {
+    h = await harness();
+    const res = await register('x'.repeat(101));
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toMatch(/client_name/);
+    expect((await register('x'.repeat(100))).status).toBe(201);
+  });
+
+  it('are removed a day after registering when never used', async () => {
+    h = await harness();
+    const cookie = await h.login();
+    const exists = async (id: string) =>
+      (await h!.request(`/api/auth/oauth2/public-client?client_id=${id}`, { cookie })).status === 200;
+    const unused = (await (await register('unused')).json()).client_id;
+    // Allowed once, without a refresh token: the consent keeps it.
+    const used = (await mcpOAuth(h, { scope: 'openid status:read' })).clientId;
+    const prune = h.runtime.scheduler.housekeepingTasks.find((t) => t.name === 'OAuth clients');
+
+    await prune?.run(Date.now());
+    expect([await exists(unused), await exists(used)]).toEqual([true, true]);
+    await prune?.run(Date.now() + 2 * 86_400_000);
+    expect([await exists(unused), await exists(used)]).toEqual([false, true]);
+  });
+
+  it('limit authorization requests that fetch client metadata like sign-ins', async () => {
+    h = await harness(`${BASE_CONFIG}rateLimit:\n  auth: { max: 2, window: 1m }\n`);
+    const authorize = async (clientId: string) =>
+      (
+        await h!.request(
+          `/api/auth/oauth2/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}`,
+        )
+      ).status;
+    const statuses = [];
+    for (let i = 0; i < 3; i++) statuses.push(await authorize(url(i)));
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, 2)).not.toContain(429);
+    // Clients registered here are looked up in the database and not limited.
+    expect(await authorize('a-registered-client')).not.toBe(429);
+  });
+
+  it('limit token, revoke and introspect requests that name a client by URL', async () => {
+    h = await harness(`${BASE_CONFIG}rateLimit:\n  auth: { max: 3, window: 1m }\n`);
+    const post = (path: string, body: Record<string, string>, authorization?: string) =>
+      h!.request(`/api/auth/oauth2/${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          ...(authorization ? { authorization } : {}),
+        },
+        body: new URLSearchParams(body).toString(),
+      });
+    const assertion = `${b64({ alg: 'RS256' })}.${b64({ iss: url(2), sub: url(2) })}.c2ln`;
+    const statuses = [
+      // The client id in the body, in Basic credentials and in a client assertion.
+      (
+        await post('token', {
+          grant_type: 'authorization_code',
+          client_id: url(0),
+          code: 'c',
+          code_verifier: 'v',
+        })
+      ).status,
+      (await post('revoke', { token: 't' }, `Basic ${btoa(`${encodeURIComponent(url(1))}:secret`)}`)).status,
+      (
+        await post('introspect', {
+          token: 't',
+          client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+          client_assertion: assertion,
+        })
+      ).status,
+      (await post('token', { grant_type: 'refresh_token', client_id: url(3), refresh_token: 't' })).status,
+    ];
+    expect(statuses.slice(0, 3)).not.toContain(429);
+    expect(statuses[3]).toBe(429);
+    // Clients registered here are not limited.
+    expect(
+      (
+        await post('token', {
+          grant_type: 'refresh_token',
+          client_id: 'a-registered-client',
+          refresh_token: 't',
+        })
+      ).status,
+    ).not.toBe(429);
+  });
+});

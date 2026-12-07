@@ -355,7 +355,7 @@ and request bodies are always masked.
 rateLimit:
   enabled: true
   public: { max: 300, window: 1m } # anonymous API, feed and badge reads per IP and replica
-  auth: { max: 10, window: 1m } # sign-in and OAuth client registration per IP, all replicas together
+  auth: { max: 10, window: 1m } # sign-in, OAuth client registration and metadata fetches per IP, all replicas together
   push: { max: 120, window: 1m } # push monitor reports per IP, all replicas together
   subscribe: { max: 10, window: 10m } # subscription sign-ups per IP, all replicas together
   trustProxy: false # true behind a reverse proxy or ingress: the client IP comes from X-Forwarded-For

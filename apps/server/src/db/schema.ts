@@ -186,6 +186,13 @@ export interface SessionTable {
 export interface OAuthGrantTable {
   id: string;
   userId: string | null;
+  clientId: string;
+}
+
+/** OAuth clients (MCP clients) registered with the OAuth provider. */
+export interface OAuthClientTable {
+  clientId: string;
+  createdAt: ColumnType<Date | string | number, Date | string | number, never>;
 }
 
 export interface AccountTable {
@@ -408,4 +415,5 @@ export interface Database {
   oauthRefreshToken: OAuthGrantTable;
   oauthAccessToken: OAuthGrantTable;
   oauthConsent: OAuthGrantTable;
+  oauthClient: OAuthClientTable;
 }
