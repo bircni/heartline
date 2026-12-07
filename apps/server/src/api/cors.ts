@@ -74,7 +74,13 @@ export function securityHeaders(app: AppContext): MiddlewareHandler {
 
 /** CORS for the embeddable reads: any origin, read-only, never with cookies. */
 export function embedCors(app: AppContext): MiddlewareHandler {
-  const handler = cors({ origin: '*', allowMethods: ['GET', 'HEAD', 'OPTIONS'], maxAge: 86_400 });
+  const handler = cors({
+    origin: '*',
+    allowMethods: ['GET', 'HEAD', 'OPTIONS'],
+    // Paging through incidents, and when to retry after a 429.
+    exposeHeaders: ['X-Next-Cursor', 'Retry-After'],
+    maxAge: 86_400,
+  });
   return (c, next) =>
     app.config().embed.enabled && isEmbeddableRead(c.req.path) ? handler(c, next) : next();
 }

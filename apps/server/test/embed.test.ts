@@ -39,6 +39,11 @@ describe('embedding', () => {
       expect(res.headers.get('access-control-allow-credentials')).toBeNull();
     }
     expect((await h!.request('/widget.js')).headers.get('cache-control')).toBe('public, max-age=300');
+    // Scripts on other sites can page through incidents and see when to retry.
+    const incidents = await h!.request('/api/v1/incidents?limit=1', {
+      headers: { origin: 'https://blog.example.com' },
+    });
+    expect(incidents.headers.get('access-control-expose-headers')).toBe('X-Next-Cursor,Retry-After');
 
     // Never for admin, sign-in or MCP.
     const cookie = await h!.login();
