@@ -20,8 +20,40 @@ import { basePathOf } from './env.ts';
 import { mcpHandler } from './mcp/server.ts';
 import { pageMeta, renderIndex } from './web/meta.ts';
 
-/** better-auth endpoints that take a password or create a client: sign-in, sign-up and client registration. */
-const AUTH_LIMITED = /^\/api\/auth\/(sign-in|sign-up|oauth2\/register|mcp\/register)(\/|$)/;
+/** better-auth endpoints that take a password or create a client: sign-in and client registration. */
+const AUTH_LIMITED = /^\/api\/auth\/(sign-in|oauth2\/register)(\/|$)/;
+
+/**
+ * The better-auth routes in use: sign-in and out, the session, OAuth logins and the OAuth provider for MCP
+ * with its discovery documents. better-auth mounts many more (profile and password changes, account
+ * linking, OAuth client management, the IdP's tokens) that nothing here needs; they answer 404, also the
+ * ones a better-auth upgrade adds.
+ */
+export const AUTH_ROUTES = [
+  'get-session',
+  'sign-in/email',
+  'sign-in/social',
+  'sign-out',
+  'callback/:id',
+  'error',
+  'jwks',
+  'oauth2/authorize',
+  'oauth2/consent',
+  'oauth2/continue',
+  'oauth2/token',
+  'oauth2/register',
+  'oauth2/public-client',
+  'oauth2/userinfo',
+  'oauth2/revoke',
+  'oauth2/introspect',
+  'oauth2/end-session',
+  'oauth2/end-session/confirm',
+  '.well-known/openid-configuration',
+  '.well-known/oauth-authorization-server',
+];
+const AUTH_ROUTE = new RegExp(
+  `^/api/auth/(${AUTH_ROUTES.map((r) => r.replaceAll('.', '\\.').replaceAll(':id', '[^/]+')).join('|')})$`,
+);
 
 /** A request path without BASE_URL's sub-path; proxies differ in whether they strip it, so both work. */
 export function stripBasePath(path: string, prefix: string): string {
@@ -57,9 +89,10 @@ export function createApp(app: AppContext) {
 
   // Sign-in and OAuth client registration: a shared limit per IP against password guessing and spam.
   const authLimit = rateLimit(app, 'auth', { shared: true });
-  h.use('/api/auth/*', async (c, next) =>
-    c.req.method === 'POST' && AUTH_LIMITED.test(c.req.path) ? authLimit(c, next) : next(),
-  );
+  h.use('/api/auth/*', async (c, next) => {
+    if (!AUTH_ROUTE.test(c.req.path)) return c.json({ error: 'not found' }, 404);
+    return c.req.method === 'POST' && AUTH_LIMITED.test(c.req.path) ? authLimit(c, next) : next();
+  });
   // better-auth: sessions, OAuth logins, the OAuth 2.1 provider for MCP and its discovery documents.
   h.on(['GET', 'POST'], '/api/auth/*', (c) => app.auth.handler(authRequest(c.req.raw)));
   // OAuth discovery documents sit at the host root (RFC 8414, RFC 9728), also under a sub-path.

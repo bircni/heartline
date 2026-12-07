@@ -2,8 +2,9 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AUTH_ROUTES } from '../src/app.ts';
 import { openDb } from '../src/db/index.ts';
-import { type Harness, BASE_CONFIG, harness, mcpOAuth, mcpRefresh, mcpStatus } from './helpers.ts';
+import { type Harness, BASE, BASE_CONFIG, harness, mcpOAuth, mcpRefresh, mcpStatus } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -57,5 +58,60 @@ describe('AUTH_SECRET', () => {
     const res = await h.request('/api/auth/get-session', { cookie });
     expect(res.status).toBe(200);
     expect(res.headers.get('set-auth-jwt')).toBeNull();
+  });
+});
+
+describe('better-auth routes', () => {
+  it('serves only the routes the UI and MCP use', async () => {
+    h = await harness();
+    const admin = await h.login();
+    await h.request('/api/v1/admin/users', {
+      method: 'POST',
+      cookie: admin,
+      json: { email: 'viewer@test.local', name: 'Viewer', password: 'viewer-password-123', role: 'viewer' },
+    });
+    const viewer = await h.login('viewer@test.local', 'viewer-password-123');
+    const unused: [string, string, unknown?][] = [
+      ['POST', '/api/auth/oauth2/create-client', { redirect_uris: ['https://example.com/cb'] }],
+      ['POST', '/api/auth/oauth2/update-client', { client_id: 'x', update: {} }],
+      ['GET', '/api/auth/oauth2/get-clients'],
+      ['POST', '/api/auth/update-user', { name: 'Admin' }],
+      ['POST', '/api/auth/change-password', { currentPassword: 'a', newPassword: 'b' }],
+      ['POST', '/api/auth/get-access-token', { providerId: 'gitea' }],
+      ['POST', '/api/auth/refresh-token', { providerId: 'gitea' }],
+      ['GET', '/api/auth/account-info'],
+      ['GET', '/api/auth/list-sessions'],
+      ['GET', '/api/auth/token'],
+      ['POST', '/api/auth/sign-up/email', { email: 'new@example.com', password: 'x'.repeat(12), name: 'x' }],
+    ];
+    for (const [method, path, json] of unused) {
+      const res = await h.request(path, { method, cookie: viewer, json });
+      expect({ path, status: res.status }).toEqual({ path, status: 404 });
+    }
+    const me = await (await h.request('/api/v1/me', { cookie: viewer })).json();
+    expect(me.name).toBe('Viewer');
+
+    // OIDC discovery appends its path to the issuer, …/api/auth; the metadata names end-session.
+    for (const path of [
+      '/api/auth/.well-known/openid-configuration',
+      '/api/auth/.well-known/oauth-authorization-server',
+    ]) {
+      const res = await h.request(path);
+      expect({ path, status: res.status }).toEqual({ path, status: 200 });
+      expect((await res.json()).end_session_endpoint).toBe(`${BASE}/api/auth/oauth2/end-session`);
+    }
+    expect((await h.request('/api/auth/oauth2/end-session')).status).toBe(400);
+    expect((await h.request('/api/auth/xwell-known/openid-configuration')).status).toBe(404);
+
+    expect((await h.request('/api/auth/get-session', { cookie: viewer })).status).toBe(200);
+    expect((await h.request('/api/auth/sign-out', { method: 'POST', cookie: viewer, json: {} })).status).toBe(
+      200,
+    );
+  });
+
+  it('still exist in better-auth', async () => {
+    h = await harness();
+    const paths = Object.values(h.runtime.auth.api as Record<string, { path?: string }>).map((e) => e.path);
+    for (const route of AUTH_ROUTES) expect(paths).toContain(`/${route}`);
   });
 });

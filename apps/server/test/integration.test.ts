@@ -488,13 +488,13 @@ describe('auth and permissions', () => {
   it('rejects wrong passwords and self-signup', async () => {
     await expect(h.login(ADMIN.email, 'wrong-password-123')).rejects.toThrow(/401/);
     // A valid address, so the request gets past validation to the sign-up check itself.
-    const account = { email: 'new.user@example.com', password: 'long-enough-password' };
-    const res = await h.request('/api/auth/sign-up/email', {
-      method: 'POST',
-      json: { ...account, name: 'New user' },
+    const account = { email: 'new.user@example.com', password: 'long-enough-password', name: 'New user' };
+    const res = await h.request('/api/auth/sign-up/email', { method: 'POST', json: account });
+    expect(res.status).toBe(404);
+    // The route is not served, and better-auth refuses sign-ups as well.
+    await expect(h.runtime.auth.api.signUpEmail({ body: account })).rejects.toMatchObject({
+      body: { code: 'EMAIL_PASSWORD_SIGN_UP_DISABLED' },
     });
-    expect(res.status).toBe(400);
-    expect((await res.json()).code).toBe('EMAIL_PASSWORD_SIGN_UP_DISABLED');
     await expect(h.login(account.email, account.password)).rejects.toThrow(/401/);
   });
 

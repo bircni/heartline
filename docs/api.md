@@ -10,6 +10,11 @@ Links in subscriber e-mails use `POST /api/v1/subscribers/confirm`, `GET|PATCH|D
 Push monitors report to `GET|POST /api/v1/push/:token` (no sign-in, also on private sites); see
 [push monitors](configuration.md#push-monitors).
 
+`/api/auth/…` serves sign-in, sign-out, the session and the OAuth 2.1 provider for MCP (authorize, token,
+register, revoke, introspect, userinfo, end-session, jwks and the discovery documents under
+`/api/auth/.well-known/`). Other better-auth routes, such as profile or password changes and OAuth client
+management, are not served and answer `404`.
+
 Public (or for any signed-in user when `site.public: false`):
 
 - `GET /api/v1/site`, `GET /api/v1/me`, `GET /api/v1/version`
