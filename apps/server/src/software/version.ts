@@ -28,9 +28,12 @@ export function cleanVersion(raw: string): string {
   return v.replace(/\.+$/, '');
 }
 
+/** How NVD writes MinIO's `RELEASE.2023-03-20T20-16-18Z`: `2023-03-20t20-16-18z`. A date, not 2023 and a suffix. */
+export const RELEASE_DATE = /^\d{4}-\d\d-\d\dt\d\d-\d\d-\d\dz$/i;
+
 export function parseVersion(input: string): ParsedVersion {
   const raw = cleanVersion(input);
-  const m = /^(\d+(?:\.\d+)*)(.*)$/.exec(raw);
+  const m = RELEASE_DATE.test(raw) ? null : /^(\d+(?:\.\d+)*)(.*)$/.exec(raw);
   if (!m) {
     // No leading numeric run: fall back to every numeric run (MinIO RELEASE.2025-01-20T14-49-07Z).
     const nums = raw.match(/\d+/g) ?? [];
@@ -114,7 +117,11 @@ export interface ProbeResponse {
   body: string;
 }
 
-const VERSION_SHAPE = /^\d+[0-9A-Za-z.-]*$/;
+/** Starts with a number, or is a MinIO-style `RELEASE.<date>`. */
+const VERSION_SHAPE = /^(?:\d|RELEASE\.\d)[0-9A-Za-z.-]*$/;
+
+/** True for a cleaned string that looks like a version rather than a word (`testing`, `latest`). */
+export const isVersion = (v: string): boolean => VERSION_SHAPE.test(v);
 
 /**
  * Pulls a version out of a response: a header, a JSON path or the body, optionally refined by a regex
@@ -151,5 +158,5 @@ export function extractVersion(ex: VersionExtractor, res: ProbeResponse): string
     source = groups.length ? groups.join('.') : m[0];
   }
   const cleaned = cleanVersion(source);
-  return cleaned && VERSION_SHAPE.test(cleaned) ? cleaned.slice(0, 100) : null;
+  return isVersion(cleaned) ? cleaned.slice(0, 100) : null;
 }

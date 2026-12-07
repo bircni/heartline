@@ -1,4 +1,4 @@
-import { cleanVersion, compareVersions, extractVersion } from '../version.ts';
+import { cleanVersion, compareVersions, extractVersion, isVersion } from '../version.ts';
 import { type SourceOpts, fetchCached } from './cache.ts';
 
 export const GITHUB_API = 'https://api.github.com';
@@ -65,8 +65,9 @@ export function pickLatest(entries: ReleaseEntry[], prerelease: boolean): Latest
   let best: { release: ReleaseEntry; version: string } | null = null;
   for (const r of entries) {
     if (r.draft || (r.prerelease && !prerelease)) continue;
-    const version = cleanVersion(r.tag);
-    if (!/^\d/.test(version)) continue;
+    // Some projects tag `version/2024.12.1`; other prefixes name another component (`helm-chart/9.0.0`).
+    const version = cleanVersion(r.tag.replace(/^(?:versions?|releases?)\//, ''));
+    if (!isVersion(version)) continue;
     if (!best || compareVersions(version, best.version) > 0) best = { release: r, version };
   }
   return best

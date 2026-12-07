@@ -47,7 +47,8 @@ Catalog products (`GET /api/v1/admin/software/catalog`): Gitea, Forgejo, Nextclo
 Prometheus, Immich, Vaultwarden, Home Assistant, Jellyfin, Traefik, Keycloak, MinIO, Portainer,
 Proxmox VE, Pi-hole, Paperless-ngx, Synapse, Mastodon, Gotify, Miniflux, authentik, Sonarr, Radarr,
 Kubernetes, Docker, nginx, Caddy, Uptime Kuma, PostgreSQL, MariaDB, Redis, Valkey, Node.js, heartline.
-OSV.dev has no advisories for Forgejo and Nextcloud, so these are only checked through NVD (set
+OSV.dev has no advisories for Forgejo and Nextcloud, and lists MinIO's under commit-based versions that
+cannot be compared with its `RELEASE.<date>` names, so these three are only checked through NVD (set
 `NVD_API_KEY`). Go modules from the catalog follow the running major version (Traefik 2.x is looked up
 as `github.com/traefik/traefik/v2`); an `osv` package you configure is used as written.
 
@@ -69,9 +70,10 @@ is how self-built software gets a "latest" to compare against, for example from 
 ```
 
 Gitea, Forgejo and GitHub are read through their releases API (drafts and, unless `prerelease: true`,
-pre-releases are skipped; tags are the fallback). The release page is linked from the status page,
-the admin area and the notifications. Software without an advisory source (private code) is scored
-by releases behind and end-of-life only and says so in its reasons.
+pre-releases are skipped; tags are the fallback; a `version/` or `release/` prefix in a tag name is
+ignored, tags with another prefix such as `helm-chart/` are skipped). The release page is linked from
+the status page, the admin area and the notifications. Software without an advisory source (private
+code) is scored by releases behind and end-of-life only and says so in its reasons.
 
 **Data sources** (all free, all optional, all cached in the database and refreshed every
 `software.refreshEvery`, default 6h): [OSV.dev](https://osv.dev) for advisories by package and version,

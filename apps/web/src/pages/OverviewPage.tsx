@@ -28,6 +28,7 @@ import {
   pct,
   relative,
   serviceNames,
+  versionLabel,
   weekdayDate,
 } from '../lib/format.ts';
 import { RangeControl, rangeEndLabel, useRange, useRangeSearch } from './RangeControl.tsx';
@@ -129,7 +130,9 @@ function ServiceRow({
         {s.status !== 'operational' && <UpstreamHint upstream={s.upstream} />}
         {/* Running version: shown to visitors when site.showVersions is on, always when signed in. */}
         {s.software?.version && (
-          <span className="shrink-0 font-mono text-xs text-muted max-sm:hidden">v{s.software.version}</span>
+          <span className="shrink-0 font-mono text-xs text-muted max-sm:hidden">
+            {versionLabel(s.software.version)}
+          </span>
         )}
         {s.software?.urgency && s.software.urgency !== 'none' && s.software.urgency !== 'unknown' && (
           <UrgencyBadge level={s.software.urgency} score={s.software.score} />

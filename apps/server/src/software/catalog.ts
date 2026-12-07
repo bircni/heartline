@@ -135,7 +135,6 @@ const entries: Record<string, EntryInput> = {
   minio: {
     name: 'MinIO',
     cpe: 'minio:minio',
-    osv: { ecosystem: 'Go', name: 'github.com/minio/minio' },
     probe: { path: '/minio/health/live', header: 'server', regex: 'MinIO/(RELEASE\\.[\\w-]+)', auth: 'none' },
     github: 'minio/minio',
     releasesUrl: 'https://github.com/minio/minio/releases',

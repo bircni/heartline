@@ -8,7 +8,7 @@ import { resolveProbe } from '../src/software/probe.ts';
 import { parseCycles, resolveCycle } from '../src/software/sources/endoflife.ts';
 import { parseKev } from '../src/software/sources/kev.ts';
 import { canonicalId, mergeVulns } from '../src/software/sources/merge.ts';
-import { cveAffects, parseNvdResponse } from '../src/software/sources/nvd.ts';
+import { type NvdCve, cveAffects, parseNvdResponse } from '../src/software/sources/nvd.ts';
 import { fixedAfter, matchedRange, parseOsvQuery } from '../src/software/sources/osv.ts';
 import { parseReleases, parseTags, pickLatest } from '../src/software/sources/releases.ts';
 import { URGENCY_RANK, computeUrgency } from '../src/software/urgency.ts';
@@ -29,6 +29,10 @@ const response = (body: string, headers: Record<string, string> = {}, status = 2
   headers: new Headers(headers),
   body,
 });
+
+/** Release entries as a tags-only source lists them. */
+const tags = (...names: string[]) =>
+  names.map((tag) => ({ tag, url: null, publishedAt: null, draft: false, prerelease: false }));
 
 describe('version strings', () => {
   it('cleans prefixes, build metadata and noise', () => {
@@ -77,6 +81,10 @@ describe('version strings', () => {
     expect(extractVersion({ regex: 'Version: (\\d+)\\.(\\d+)' }, response('Version: 7.4 build 9'))).toBe(
       '7.4',
     );
+    const minio = getCatalogEntry('minio')?.probe ?? {};
+    expect(
+      extractVersion(minio, response('', { server: 'MinIO/RELEASE.2025-01-20T14-49-07Z (linux/amd64)' })),
+    ).toBe('RELEASE.2025-01-20T14-49-07Z');
     expect(extractVersion({ json: 'version' }, response('not json'))).toBeNull();
     expect(extractVersion({ json: 'nope' }, response('{"version":"1"}'))).toBeNull();
     expect(extractVersion({ regex: 'x(y)' }, response('nothing'))).toBeNull();
@@ -120,6 +128,8 @@ describe('catalog and probes', () => {
     // OSV has no records for these; a mapping would report them as free of vulnerabilities.
     expect(getCatalogEntry('forgejo')?.osv).toBeNull();
     expect(getCatalogEntry('nextcloud')?.osv).toBeNull();
+    // MinIO's Go advisories use pseudo-versions, which cannot be compared with RELEASE names.
+    expect(getCatalogEntry('minio')?.osv).toBeNull();
   });
   it('follows the major version of Go modules', () => {
     const traefik = { ecosystem: 'Go', name: 'github.com/traefik/traefik/v3' };
@@ -235,6 +245,14 @@ describe('intel parsers', () => {
     expect(cveAffects(old, 'gitea:gitea', '1.22.0')).toBeNull();
     expect(cveAffects(rce, 'other:thing', '1.22.0')).toBeNull();
   });
+  it('confirms MinIO matches against the dates NVD writes its versions as', () => {
+    const [cve] = parseNvdResponse(fixture('nvd-minio.json')).cves as [NvdCve];
+    expect(cveAffects(cve, 'minio:minio', 'RELEASE.2023-01-01T00-00-00Z')).toEqual({
+      fixedIn: 'RELEASE.2023-03-20T20-16-18Z',
+    });
+    expect(cveAffects(cve, 'minio:minio', 'RELEASE.2023-03-20T20-16-18Z')).toBeNull();
+    expect(cveAffects(cve, 'minio:minio', 'RELEASE.2019-06-01T00-00-00Z')).toBeNull();
+  });
   it('parses endoflife cycles and resolves the running cycle', () => {
     const cycles = parseCycles(fixture('eol-gitea.json'));
     expect(cycles).toHaveLength(3);
@@ -301,6 +319,16 @@ describe('release pages', () => {
       true,
     );
     expect(fromTags?.version).toBe('1.33.2');
+  });
+  it('reads MinIO release names and tags with a path prefix', () => {
+    expect(
+      pickLatest(tags('RELEASE.2025-01-20T14-49-07Z', 'RELEASE.2025-04-22T22-12-26Z', 'testing'), false)
+        ?.version,
+    ).toBe('RELEASE.2025-04-22T22-12-26Z');
+    expect(pickLatest(tags('version/2024.12.1', 'version/2024.10.5'), false)?.version).toBe('2024.12.1');
+    expect(pickLatest(tags('release/3.1.0'), false)?.version).toBe('3.1.0');
+    // Tags of another component (a Helm chart, one package of a monorepo) are not the product's releases.
+    expect(pickLatest(tags('v1.2.0', 'helm-chart/9.0.0', 'web/2.0.0'), false)?.version).toBe('1.2.0');
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authorizeUrlFrom, isOAuthContinuation } from './auth.ts';
-import { dayTicks, duration, ms, pct, relative, timeTicks } from './format.ts';
+import { dayTicks, duration, ms, pct, relative, timeTicks, versionLabel } from './format.ts';
 
 describe('format', () => {
   it('formats percentages and latency', () => {
@@ -17,6 +17,10 @@ describe('format', () => {
     expect(relative(null, now)).toBe('never');
     expect(duration(0, 42 * 60_000)).toBe('42 min');
     expect(duration(0, 65 * 60_000)).toBe('1 h 5 min');
+  });
+  it('puts a v only in front of numbered versions', () => {
+    expect(versionLabel('1.24.3')).toBe('v1.24.3');
+    expect(versionLabel('RELEASE.2025-01-20T14-49-07Z')).toBe('RELEASE.2025-01-20T14-49-07Z');
   });
 });
 

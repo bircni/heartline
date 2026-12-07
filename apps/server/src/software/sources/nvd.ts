@@ -1,6 +1,6 @@
 import type { VulnSeverity } from '@heartline/shared';
 import { severityFromScore } from '../cvss.ts';
-import { cleanVersion, compareVersions } from '../version.ts';
+import { RELEASE_DATE, cleanVersion, compareVersions } from '../version.ts';
 import { type SourceOpts, fetchCached } from './cache.ts';
 
 export const NVD_BASE = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
@@ -115,7 +115,10 @@ export function cveAffects(
     if (m.versionEndIncluding && compareVersions(version, m.versionEndIncluding) > 0) ok = false;
     if (m.versionEndExcluding && compareVersions(version, m.versionEndExcluding) >= 0) ok = false;
     if (!ok) continue;
-    const fixedIn = m.versionEndExcluding ? cleanVersion(m.versionEndExcluding) : null;
+    let fixedIn = m.versionEndExcluding ? cleanVersion(m.versionEndExcluding) : null;
+    // Shown under the name MinIO gives the release.
+    if (fixedIn && version.startsWith('RELEASE.') && RELEASE_DATE.test(fixedIn))
+      fixedIn = `RELEASE.${fixedIn.toUpperCase()}`;
     if (!hit || (fixedIn && !hit.fixedIn)) hit = { fixedIn };
   }
   return hit;
@@ -131,7 +134,11 @@ export class NvdClient {
 
   /** All CVEs matching the exact CPE `cpe:2.3:a:vendor:product:version`. */
   async byCpe(cpePrefix: string, version: string): Promise<NvdCve[]> {
-    const cpeName = `cpe:2.3:a:${cpePrefix}:${version}:*:*:*:*:*:*:*`;
+    // NVD knows MinIO's RELEASE.2023-03-20T20-16-18Z only as 2023-03-20t20-16-18z.
+    const cpeVersion = version.startsWith('RELEASE.')
+      ? version.slice('RELEASE.'.length).toLowerCase()
+      : version;
+    const cpeName = `cpe:2.3:a:${cpePrefix}:${cpeVersion}:*:*:*:*:*:*:*`;
     const headers: Record<string, string> = this.#apiKey ? { apiKey: this.#apiKey } : {};
     const all: NvdCve[] = [];
     let start = 0;

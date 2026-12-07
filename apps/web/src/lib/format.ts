@@ -26,6 +26,11 @@ export function ms(v: number | null | undefined): string {
   return v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`;
 }
 
+/** `v1.24.3`, but names such as MinIO's `RELEASE.2025-01-20T14-49-07Z` stay as they are. */
+export function versionLabel(version: string): string {
+  return /^\d/.test(version) ? `v${version}` : version;
+}
+
 export function relative(at: number | null | undefined, now = Date.now()): string {
   if (!at) return 'never';
   const s = Math.round((now - at) / 1000);

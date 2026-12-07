@@ -218,7 +218,8 @@ export function publicRoutes(app: AppContext) {
             : sw.urgency === 'medium' || sw.urgency === 'low'
               ? BADGE_COLORS.ok
               : BADGE_COLORS.none;
-      return c.body(badgeSvg(s.name, `v${sw.version}`, color as string));
+      const label = /^\d/.test(sw.version) ? `v${sw.version}` : sw.version;
+      return c.body(badgeSvg(s.name, label, color as string));
     }
     const state: DayState | 'none' =
       s.uptime === null ? 'none' : s.uptime >= 99.9 ? 'operational' : s.uptime >= 99 ? 'degraded' : 'down';

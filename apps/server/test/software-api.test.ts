@@ -31,6 +31,9 @@ function intelFetch(state: { fail: boolean; calls: string[]; osv: unknown[] }) {
       state.osv.push(JSON.parse(String(init?.body)));
       return json(fixture('osv-query-gitea.json'));
     }
+    // NVD knows MinIO releases by their date alone, in lower case.
+    if (u.searchParams.get('cpeName')?.startsWith('cpe:2.3:a:minio:minio:2023-01-01t00-00-00z:'))
+      return json(fixture('nvd-minio.json'));
     if (u.hostname === 'services.nvd.nist.gov') return json(fixture('nvd-gitea.json'));
     if (u.hostname === 'endoflife.date') return json(fixture('eol-gitea.json'));
     return json(fixture('kev.json'));
@@ -235,6 +238,34 @@ describe('software inventory', () => {
     expect(d.intelError).toContain(
       'no vulnerability source for Forgejo: no OSV.dev package is known for it; turn on NVD to check it (set NVD_API_KEY or software.sources.nvd: true)',
     );
+  });
+
+  it('checks MinIO release names against NVD', async () => {
+    const cookie = await h.login();
+    const res = await h.request('/api/v1/admin/monitors', {
+      method: 'POST',
+      cookie,
+      json: {
+        group: 'Code',
+        spec: {
+          id: 's3',
+          name: 'S3',
+          type: 'http',
+          url: 'http://127.0.0.1:1/',
+          software: { product: 'minio', version: { static: 'RELEASE.2023-01-01T00-00-00Z' } },
+        },
+      },
+    });
+    expect(res.status).toBe(201);
+    const d = (await (
+      await h.request('/api/v1/admin/monitors/s3/software/refresh', { method: 'POST', cookie })
+    ).json()) as SoftwareDetail;
+    expect(d.version).toBe('RELEASE.2023-01-01T00-00-00Z');
+    expect(d.vulnerabilities.map((v) => [v.id, v.fixedIn])).toEqual([
+      ['CVE-2023-28432', 'RELEASE.2023-03-20T20-16-18Z'],
+    ]);
+    const badge = await (await h.request('/api/v1/badge/s3.svg?kind=version', { cookie })).text();
+    expect(badge).toContain('>RELEASE.2023-01-01T00-00-00Z<');
   });
 
   it('announces version changes and refreshes immediately', async () => {
