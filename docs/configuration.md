@@ -156,6 +156,12 @@ of what the checks report (the checks keep running and uptime is still measured 
 can change these statuses. The incident's impact follows its worst service unless set by hand, and keeps
 the worst it reached. An incident without services counts with its impact (`none` changes nothing).
 
+With `autoIncident`, a service that goes down opens an automatic incident, which is resolved when the
+service recovers, or when it is paused, deleted or removed from `status.yaml`, since no check would
+resolve it then. A check run by hand on a paused service shows its result without recording it. Older
+versions left the incident open when its service was deleted; such an incident names no services and has
+to be resolved by hand.
+
 Updates, postmortems and maintenance descriptions are Markdown. An incident or update dated in the past
 (`createdAt`) is a write-up after the fact: it lands at its own time and never notifies anyone.
 Postmortems stay drafts until published; then they appear on the incident page.

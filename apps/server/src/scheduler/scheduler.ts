@@ -204,7 +204,10 @@ export class Scheduler {
     this.#timers.set(monitor.id, timer);
   }
 
-  /** Runs one check immediately and records it. Concurrent runs of the same monitor are skipped (null). */
+  /**
+   * Runs one check immediately and records it; the result of a monitor that is paused or deleted by the time
+   * the check ends is only returned. Concurrent runs of the same monitor are skipped (null).
+   */
   runNow(monitor: LoadedMonitor): Promise<CheckOutcome | null> {
     return this.#track(this.#runNow(monitor));
   }
@@ -222,11 +225,11 @@ export class Scheduler {
       if (monitor.spec.type === 'push') {
         if (!this.push) return null;
         const { outcome, record } = await this.push.watchdog(monitor);
-        if (record) await this.#engine.record(monitor, outcome);
+        if (record && this.#checked(monitor.id)) await this.#engine.record(monitor, outcome);
         return outcome;
       }
       const outcome = await runCheck(monitor.spec, this.#plugins, this.#abort.signal);
-      if (this.#abort.signal.aborted) return outcome;
+      if (this.#abort.signal.aborted || !this.#checked(monitor.id)) return outcome;
       await this.#record(monitor, outcome);
       return outcome;
     } catch (error) {
@@ -236,6 +239,12 @@ export class Scheduler {
     } finally {
       this.#running.delete(monitor.id);
     }
+  }
+
+  /** Whether a monitor still exists and is not paused; a check can take long enough for either to change. */
+  #checked(id: string): boolean {
+    const current = this.#monitors.get(id);
+    return Boolean(current && !current.paused);
   }
 
   async #record(monitor: LoadedMonitor, outcome: CheckOutcome, at?: number): Promise<void> {

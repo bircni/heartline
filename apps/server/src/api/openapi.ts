@@ -984,6 +984,7 @@ const paths: Record<string, Record<string, Op>> = {
     post: {
       ...scope('write'),
       summary: 'Run the check now',
+      description: 'The result is recorded unless the monitor is paused.',
       tags: ['Monitors'],
       parameters: [pathId()],
       responses: { 200: json(ref('CheckOutcome')) },

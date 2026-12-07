@@ -312,7 +312,8 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     'run_check',
     {
       title: 'Run check now',
-      description: 'Run a service check immediately and record the result.',
+      description:
+        'Run a service check immediately and record the result (a paused service is not recorded).',
       inputSchema: z.object({ id: z.string() }),
     },
     async ({ id }) =>
@@ -331,13 +332,13 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id, paused }) =>
       guard('write', async () => {
-        await app.monitors.setPaused(id, paused);
-        await app.engine.setPausedState(id, paused);
+        const m = await app.monitors.setPaused(id, paused);
+        await app.engine.setPausedState(m, paused);
         await audit({
           action: paused ? 'monitor.pause' : 'monitor.resume',
           entityType: 'monitor',
           entityId: id,
-          summary: `${paused ? 'Paused' : 'Resumed'} monitor ${app.monitors.get(id)?.name ?? id}`,
+          summary: `${paused ? 'Paused' : 'Resumed'} monitor ${m.name}`,
         });
         return ok({ id, paused });
       }),

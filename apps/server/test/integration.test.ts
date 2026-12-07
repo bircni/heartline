@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { type Incident, type Overview, type ServiceDetail, monitorSpecSchema } from '@heartline/shared';
 import type { Kysely, Transaction } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,16 +107,195 @@ describe('status engine', () => {
     await record('web', 'unknown', t + 6);
     await record('web', 'up', t + 7);
     expect(alerts()).toEqual(['Website is down', 'Website recovered']);
-    // Paused while down: the automatic incident stays open and closes once the service is back.
+    // Paused while down by an older version, which left the automatic incident open: it closes once the
+    // service is back.
     await record('web', 'down', t + 8);
     await record('web', 'down', t + 9);
-    await h.runtime.engine.setPausedState('web', true);
-    await h.runtime.engine.setPausedState('web', false);
+    await h.runtime.db.kysely
+      .updateTable('monitor_state')
+      .set({ status: 'paused', consecutive_failures: 0 })
+      .where('monitor_id', '=', 'web')
+      .execute();
+    await h.runtime.engine.setPausedState({ id: 'web', name: 'Website' }, false);
+    expect(await h.runtime.incidents.openAutomatic('web')).toBeTruthy();
     await record('web', 'down', t + 10);
     await record('web', 'unknown', t + 11);
     await record('web', 'up', t + 12);
     expect(await h.runtime.incidents.openAutomatic('web')).toBeUndefined();
     expect(alerts()).toEqual(['Website is down', 'Website recovered', 'Website is down']);
+  });
+
+  it('resolves the automatic incident of a service that is paused, deleted or dropped from status.yaml', async () => {
+    const cookie = await h.login();
+    const openAutomatic = async () =>
+      ((await (await h.request('/api/v1/incidents?active=true')).json()) as Incident[]).filter(
+        (i) => i.automatic,
+      );
+    const t = Date.now() - 10_000;
+    await record('api', 'up', t);
+    await record('web', 'up', t);
+    await record('web', 'down', t + 1);
+    await record('web', 'down', t + 2);
+    const [paused] = await openAutomatic();
+    expect(paused?.title).toBe('Website is unavailable');
+    await h.request('/api/v1/admin/monitors/web/pause', { method: 'POST', cookie, json: { paused: true } });
+    expect(await openAutomatic()).toEqual([]);
+    const resolved = (await (await h.request(`/api/v1/incidents/${paused?.id}`)).json()) as Incident;
+    expect(resolved.updates[0]).toMatchObject({
+      status: 'resolved',
+      message: 'Automatic checks were paused.',
+    });
+
+    const spec = { id: 'tmp', name: 'Temp', type: 'tcp', host: '127.0.0.1', port: 1, autoIncident: true };
+    await h.request('/api/v1/admin/monitors', { method: 'POST', cookie, json: { group: 'Infra', spec } });
+    await record('tmp', 'up', t);
+    await record('tmp', 'down', t + 1);
+    await record('tmp', 'down', t + 2);
+    expect((await openAutomatic()).map((i) => i.title)).toEqual(['Temp is unavailable']);
+    expect((await h.request('/api/v1/admin/monitors/tmp', { method: 'DELETE', cookie })).status).toBe(204);
+    expect(await openAutomatic()).toEqual([]);
+    const o = (await (await h.request('/api/v1/overview')).json()) as Overview;
+    expect(o.headline).toBe('All systems operational');
+
+    await h.request('/api/v1/admin/monitors/web/pause', { method: 'POST', cookie, json: { paused: false } });
+    await record('web', 'down', t + 3);
+    await record('web', 'down', t + 4);
+    const [dropped] = await openAutomatic();
+    expect(dropped?.title).toBe('Website is unavailable');
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG.replace(/      - \{ id: web.*\n/, ''), {}));
+    expect(await openAutomatic()).toEqual([]);
+    // Its history is kept until the purge, so the incident still names it.
+    const closed = (await (await h.request(`/api/v1/incidents/${dropped?.id}`)).json()) as Incident;
+    expect(closed.updates[0]?.message).toBe('The service is no longer monitored.');
+    expect(closed.services.map((s) => s.name)).toEqual(['Website']);
+  });
+
+  it('does not record a check run by hand on a paused service', async () => {
+    const cookie = await h.login();
+    const spec = {
+      id: 'tmp',
+      name: 'Temp',
+      type: 'tcp',
+      host: '127.0.0.1',
+      port: 1,
+      failureThreshold: 1,
+      autoIncident: true,
+    };
+    await h.request('/api/v1/admin/monitors', { method: 'POST', cookie, json: { group: 'Infra', spec } });
+    await h.request('/api/v1/admin/monitors/tmp/pause', { method: 'POST', cookie, json: { paused: true } });
+    const run = await h.request('/api/v1/admin/monitors/tmp/run', { method: 'POST', cookie });
+    expect(await run.json()).toMatchObject({ status: 'down' });
+    const state = await h.runtime.db.kysely
+      .selectFrom('monitor_state')
+      .select('status')
+      .where('monitor_id', '=', 'tmp')
+      .executeTakeFirst();
+    expect(state?.status).toBe('paused');
+    const checks = await h.runtime.db.kysely
+      .selectFrom('check_results')
+      .select('status')
+      .where('monitor_id', '=', 'tmp')
+      .execute();
+    expect(checks).toEqual([]);
+    expect(await h.runtime.incidents.openAutomatic('tmp')).toBeUndefined();
+  });
+
+  it('drops a check that was still running when its service was paused or deleted', async () => {
+    const cookie = await h.login();
+    let requested = Promise.withResolvers<void>();
+    let answer = () => {};
+    const srv = createServer((_req, res) => {
+      answer = () => res.writeHead(500).end();
+      requested.resolve();
+    }).listen(0, '127.0.0.1');
+    await once(srv, 'listening');
+    try {
+      const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
+      const spec = { id: 'slow', name: 'Slow', type: 'http', url, failureThreshold: 1, autoIncident: true };
+      await h.request('/api/v1/admin/monitors', { method: 'POST', cookie, json: { group: 'Infra', spec } });
+      const k = h.runtime.db.kysely;
+      const rows = async () => ({
+        state: await k
+          .selectFrom('monitor_state')
+          .select('status')
+          .where('monitor_id', '=', 'slow')
+          .execute(),
+        checks: await k
+          .selectFrom('check_results')
+          .select('status')
+          .where('monitor_id', '=', 'slow')
+          .execute(),
+      });
+
+      let run = h.runtime.scheduler.runNow(h.runtime.monitors.require('slow'));
+      await requested.promise;
+      await h.request('/api/v1/admin/monitors/slow/pause', {
+        method: 'POST',
+        cookie,
+        json: { paused: true },
+      });
+      answer();
+      expect((await run)?.status).toBe('down');
+      expect(await rows()).toEqual({ state: [{ status: 'paused' }], checks: [] });
+      expect(await h.runtime.incidents.openAutomatic('slow')).toBeUndefined();
+
+      await h.request('/api/v1/admin/monitors/slow/pause', {
+        method: 'POST',
+        cookie,
+        json: { paused: false },
+      });
+      requested = Promise.withResolvers();
+      run = h.runtime.scheduler.runNow(h.runtime.monitors.require('slow'));
+      await requested.promise;
+      await h.request('/api/v1/admin/monitors/slow', { method: 'DELETE', cookie });
+      answer();
+      await run;
+      expect(await rows()).toEqual({ state: [], checks: [] });
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('keeps a check that ends while its service is removed from opening an automatic incident', async () => {
+    const cookie = await h.login();
+    let requested = Promise.withResolvers<void>();
+    let answer = () => {};
+    const srv = createServer((_req, res) => {
+      answer = () => res.writeHead(500).end();
+      requested.resolve();
+    }).listen(0, '127.0.0.1');
+    await once(srv, 'listening');
+    const { monitors, scheduler } = h.runtime;
+    // The check ends after the open automatic incident was resolved, before the service's rows are deleted.
+    let run: Promise<unknown> = Promise.resolve();
+    const resolve = monitors.beforeRemove;
+    monitors.beforeRemove = async (m) => {
+      await resolve(m);
+      answer();
+      await run;
+    };
+    const active = async () =>
+      (await (await h.request('/api/v1/incidents?active=true')).json()) as Incident[];
+    try {
+      const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
+      const spec = { id: 'slow', name: 'Slow', type: 'http', url, failureThreshold: 1, autoIncident: true };
+      await h.request('/api/v1/admin/monitors', { method: 'POST', cookie, json: { group: 'Infra', spec } });
+      run = scheduler.runNow(monitors.require('slow'));
+      await requested.promise;
+      expect((await h.request('/api/v1/admin/monitors/slow', { method: 'DELETE', cookie })).status).toBe(204);
+      expect(await active()).toEqual([]);
+
+      const slow = `      - { id: slow, name: Slow, type: http, url: "${url}", failureThreshold: 1, autoIncident: true }\n`;
+      await h.runtime.applyConfig(parseConfig(BASE_CONFIG.replace('notifiers:', `${slow}notifiers:`), {}));
+      requested = Promise.withResolvers();
+      run = scheduler.runNow(monitors.require('slow'));
+      await requested.promise;
+      await h.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
+      expect(monitors.get('slow')).toBeUndefined();
+      expect(await active()).toEqual([]);
+    } finally {
+      srv.close();
+    }
   });
 
   it('suppresses alerts during maintenance and excludes it from uptime', async () => {

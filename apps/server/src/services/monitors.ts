@@ -123,6 +123,11 @@ export class MonitorService {
   #reloadApplied = 0;
   /** Ids of stored specs that do not parse, already reported. */
   #invalid = new Set<string>();
+  /**
+   * Runs when a monitor is no longer checked, before a UI-created one is deleted and after one left
+   * status.yaml (resolving its automatic incident); set by the app.
+   */
+  beforeRemove: (monitor: { id: string; name: string }) => Promise<void> = async () => {};
 
   constructor(db: Db) {
     this.#db = db;
@@ -174,40 +179,47 @@ export class MonitorService {
     const keep = new Set(wanted.map((w) => w.spec.id));
     const dropped = existing.filter((r) => r.source === 'config' && !keep.has(r.id)).map((r) => r.id);
 
-    const removed = await db.transaction().execute(async (trx) => {
-      for (const w of wanted) {
-        if (bySource.get(w.spec.id) === 'db') {
-          log.warn('status.yaml monitor replaces a UI-created monitor with the same id', { id: w.spec.id });
+    this.#forget(dropped);
+    let removed: { id: string; name: string }[];
+    try {
+      removed = await db.transaction().execute(async (trx) => {
+        for (const w of wanted) {
+          if (bySource.get(w.spec.id) === 'db') {
+            log.warn('status.yaml monitor replaces a UI-created monitor with the same id', { id: w.spec.id });
+          }
+          if (bySource.get(w.spec.id) === 'removed') {
+            log.info('status.yaml brings back a removed monitor with its history', { id: w.spec.id });
+          }
+          const row = {
+            group_id: w.group,
+            name: w.spec.name,
+            type: w.spec.type,
+            spec: JSON.stringify(w.spec),
+            source: 'config' as const,
+            position: w.position,
+            updated_at: now,
+          };
+          await trx
+            .insertInto('monitors')
+            .values({ id: w.spec.id, ...row, paused: 0, created_at: now })
+            .onConflict((oc) => oc.column('id').doUpdateSet(row))
+            .execute();
         }
-        if (bySource.get(w.spec.id) === 'removed') {
-          log.info('status.yaml brings back a removed monitor with its history', { id: w.spec.id });
-        }
-        const row = {
-          group_id: w.group,
-          name: w.spec.name,
-          type: w.spec.type,
-          spec: JSON.stringify(w.spec),
-          source: 'config' as const,
-          position: w.position,
-          updated_at: now,
-        };
-        await trx
-          .insertInto('monitors')
-          .values({ id: w.spec.id, ...row, paused: 0, created_at: now })
-          .onConflict((oc) => oc.column('id').doUpdateSet(row))
+        if (!dropped.length) return [];
+        // Only rows still from status.yaml: another replica applying the same file reports its own.
+        return trx
+          .updateTable('monitors')
+          .set({ source: 'removed', updated_at: now })
+          .where('id', 'in', dropped)
+          .where('source', '=', 'config')
+          .returning(['id', 'name'])
           .execute();
-      }
-      if (!dropped.length) return [];
-      // Only rows still from status.yaml: another replica applying the same file reports its own.
-      return trx
-        .updateTable('monitors')
-        .set({ source: 'removed', updated_at: now })
-        .where('id', 'in', dropped)
-        .where('source', '=', 'config')
-        .returning(['id', 'name'])
-        .execute();
-    });
-    await this.reload();
+      });
+    } finally {
+      await this.reload();
+    }
+    // No check resolves their automatic incidents any more; the incidents keep naming them.
+    for (const m of removed) await this.beforeRemove(m);
     if (removed.length)
       log.warn('monitors left status.yaml; their history is kept for retention.rawDays', {
         ids: removed.map((r) => r.id),
@@ -351,9 +363,24 @@ export class MonitorService {
   async remove(id: string): Promise<LoadedMonitor> {
     const current = await this.requireFresh(id);
     if (current.source === 'config') throw new ConflictError('this service is managed in status.yaml');
-    await this.#db.kysely.transaction().execute((trx) => purgeMonitorRows(trx, id));
-    await this.reload();
+    try {
+      this.#forget([id]);
+      // Before the purge, which takes the service off its automatic incident.
+      await this.beforeRemove(current);
+      await this.#db.kysely.transaction().execute((trx) => purgeMonitorRows(trx, id));
+    } finally {
+      await this.reload();
+    }
     return current;
+  }
+
+  /**
+   * Takes monitors that are no longer checked out of the list, so a check that ends now is not recorded and
+   * cannot open an automatic incident that nothing would resolve.
+   */
+  #forget(ids: string[]): void {
+    const gone = new Set(ids);
+    this.#monitors = this.#monitors.filter((m) => !gone.has(m.id));
   }
 
   async setPaused(id: string, paused: boolean): Promise<LoadedMonitor> {

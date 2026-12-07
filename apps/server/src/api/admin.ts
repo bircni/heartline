@@ -204,7 +204,7 @@ export function adminRoutes(app: AppContext) {
   r.post('/monitors/:id/pause', write, async (c) => {
     const { paused } = await body(c, z.object({ paused: z.boolean() }));
     const m = await app.monitors.setPaused(c.req.param('id'), paused);
-    await app.engine.setPausedState(m.id, paused);
+    await app.engine.setPausedState(m, paused);
     await audit(c, {
       action: paused ? 'monitor.pause' : 'monitor.resume',
       entityType: 'monitor',

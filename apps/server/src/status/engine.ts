@@ -327,19 +327,36 @@ export class StatusEngine {
         // The open automatic incident follows the service between down and degraded.
         await this.#incidents.setComponentStatus(open.id, monitor.id, to);
       } else if (recovery && open) {
-        await this.#incidents.addUpdate(
-          open.id,
-          { status: 'resolved', message: 'Automatic checks are passing again.', notify: false },
-          null,
-        );
-        await this.audit?.record(SYSTEM, {
-          action: 'incident.auto_resolve',
-          entityType: 'incident',
-          entityId: open.id,
-          summary: `Resolved the automatic incident of ${monitor.name}`,
-          detail: { monitor: monitor.id },
-        });
+        await this.#resolveAutomatic(open.id, monitor, 'Automatic checks are passing again.');
       }
+    } catch (error) {
+      log.error('automatic incident handling failed', { service: monitor.id, error });
+    }
+  }
+
+  async #resolveAutomatic(
+    incidentId: string,
+    monitor: { id: string; name: string },
+    message: string,
+  ): Promise<void> {
+    await this.#incidents.addUpdate(incidentId, { status: 'resolved', message, notify: false }, null);
+    await this.audit?.record(SYSTEM, {
+      action: 'incident.auto_resolve',
+      entityType: 'incident',
+      entityId: incidentId,
+      summary: `Resolved the automatic incident of ${monitor.name}`,
+      detail: { monitor: monitor.id },
+    });
+  }
+
+  /**
+   * Resolves the open automatic incident of a service that is no longer checked (paused or deleted): only a
+   * recovery resolves it otherwise, and none will come.
+   */
+  async stopAutomatic(monitor: { id: string; name: string }, message: string): Promise<void> {
+    try {
+      const open = await this.#incidents.openAutomatic(monitor.id);
+      if (open) await this.#resolveAutomatic(open.id, monitor, message);
     } catch (error) {
       log.error('automatic incident handling failed', { service: monitor.id, error });
     }
@@ -422,13 +439,13 @@ export class StatusEngine {
     return Number(res.numDeletedRows ?? 0);
   }
 
-  async setPausedState(monitorId: string, paused: boolean): Promise<void> {
+  async setPausedState(monitor: { id: string; name: string }, paused: boolean): Promise<void> {
     const now = Date.now();
     const status: ServiceStatus = paused ? 'paused' : 'unknown';
     await this.#db.kysely
       .insertInto('monitor_state')
       .values({
-        monitor_id: monitorId,
+        monitor_id: monitor.id,
         status,
         since: now,
         consecutive_failures: 0,
@@ -442,5 +459,6 @@ export class StatusEngine {
         oc.column('monitor_id').doUpdateSet({ status, since: now, consecutive_failures: 0 }),
       )
       .execute();
+    if (paused) await this.stopAutomatic(monitor, 'Automatic checks were paused.');
   }
 }

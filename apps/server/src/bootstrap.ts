@@ -75,6 +75,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   const rateLimiter = new RateLimiter(db);
   const engine = new StatusEngine(db, notifier, incidents, maintenance);
   engine.audit = audit;
+  monitors.beforeRemove = (m) => engine.stopAutomatic(m, 'The service is no longer monitored.');
   maintenance.audit = audit;
   const scheduler = new Scheduler(db, monitors, plugins, engine);
   const push = new PushService(db, monitors);
