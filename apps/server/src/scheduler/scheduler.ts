@@ -165,14 +165,15 @@ export class Scheduler {
     const timer = setTimeout(async () => {
       const current = this.#monitors.get(monitor.id);
       if (!current || current.paused || !this.#leader) return;
-      await this.runNow(current);
+      // A failure is logged; the next check comes all the same.
+      await this.runNow(current).catch(() => {});
       if (this.#timers.get(monitor.id) === timer) this.#schedule(current, periodOf(current));
     }, delay);
     timer.unref();
     this.#timers.set(monitor.id, timer);
   }
 
-  /** Runs one check immediately and records it. Concurrent runs of the same monitor are skipped. */
+  /** Runs one check immediately and records it. Concurrent runs of the same monitor are skipped (null). */
   runNow(monitor: LoadedMonitor): Promise<CheckOutcome | null> {
     return this.#track(this.#runNow(monitor));
   }
@@ -198,8 +199,9 @@ export class Scheduler {
       await this.#record(monitor, outcome);
       return outcome;
     } catch (error) {
+      // Not null, which says a check is already running: Check now should show the error.
       log.error('check failed unexpectedly', { service: monitor.id, error });
-      return null;
+      throw error;
     } finally {
       this.#running.delete(monitor.id);
     }

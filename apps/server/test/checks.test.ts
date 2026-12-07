@@ -3,7 +3,7 @@ import { type Server, createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { monitorSpecSchema } from '@heartline/shared';
+import { monitorSpecSchema, storedMonitorSpecSchema } from '@heartline/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runCheck } from '../src/checks/index.ts';
 import { PluginRegistry } from '../src/checks/plugins.ts';
@@ -57,6 +57,25 @@ describe('http checks', () => {
     const res = await runCheck(spec({ type: 'http', url: `http://127.0.0.1:${port}/` }), plugins);
     expect(res.status).toBe('down');
     expect(res.message).toMatch(/ECONNREFUSED/);
+  });
+});
+
+describe('checks that throw', () => {
+  it('report down with the error instead of failing', async () => {
+    // Saved before DNS servers had to be IP addresses.
+    const dns = storedMonitorSpecSchema.parse({
+      id: 'd',
+      name: 'D',
+      type: 'dns',
+      host: 'example.com',
+      server: 'dns.google',
+    });
+    expect(await runCheck(dns, plugins)).toMatchObject({
+      status: 'down',
+      message: expect.stringMatching(/IP address/),
+    });
+    const nul = spec({ type: 'plugin', plugin: 'echo-json', args: { status: 'up\u0000' } });
+    expect((await runCheck(nul, plugins)).status).toBe('down');
   });
 });
 

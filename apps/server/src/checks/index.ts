@@ -3,36 +3,42 @@ import { checkHttp } from './http.ts';
 import { checkDns, checkIcmp, checkTcp, checkTls } from './network.ts';
 import type { PluginRegistry } from './plugins.ts';
 import { checkProvider } from './provider.ts';
-import type { CheckOutcome } from './types.ts';
+import { type CheckOutcome, down, errorMessage } from './types.ts';
 
 export async function runCheck(
   spec: MonitorSpec,
   plugins: PluginRegistry,
   parent?: AbortSignal,
 ): Promise<CheckOutcome> {
-  // Plugins enforce their own timeout (manifest vs. monitor), everything else uses the monitor timeout.
-  const signal =
-    spec.type === 'plugin'
-      ? (parent ?? new AbortController().signal)
-      : AbortSignal.any([AbortSignal.timeout(spec.timeout), ...(parent ? [parent] : [])]);
-  switch (spec.type) {
-    case 'http':
-      return checkHttp(spec, signal);
-    case 'tcp':
-      return checkTcp(spec, signal);
-    case 'dns':
-      return checkDns(spec, signal);
-    case 'tls':
-      return checkTls(spec, signal);
-    case 'icmp':
-      return checkIcmp(spec, signal);
-    case 'plugin':
-      return plugins.run(spec, signal);
-    case 'provider':
-      return checkProvider(spec, signal);
-    case 'push':
-      // Push monitors are not polled; the scheduler watches for missing heartbeats instead.
-      return { status: 'unknown', latencyMs: null, message: 'push monitors report in themselves' };
+  // A check that throws instead of reporting (a DNS server that is no IP, a NUL in a plugin arg) would
+  // record nothing, and the service would keep its last status.
+  try {
+    // Plugins enforce their own timeout (manifest vs. monitor), everything else uses the monitor timeout.
+    const signal =
+      spec.type === 'plugin'
+        ? (parent ?? new AbortController().signal)
+        : AbortSignal.any([AbortSignal.timeout(spec.timeout), ...(parent ? [parent] : [])]);
+    switch (spec.type) {
+      case 'http':
+        return await checkHttp(spec, signal);
+      case 'tcp':
+        return await checkTcp(spec, signal);
+      case 'dns':
+        return await checkDns(spec, signal);
+      case 'tls':
+        return await checkTls(spec, signal);
+      case 'icmp':
+        return await checkIcmp(spec, signal);
+      case 'plugin':
+        return await plugins.run(spec, signal);
+      case 'provider':
+        return await checkProvider(spec, signal);
+      case 'push':
+        // Push monitors are not polled; the scheduler watches for missing heartbeats instead.
+        return { status: 'unknown', latencyMs: null, message: 'push monitors report in themselves' };
+    }
+  } catch (error) {
+    return down(errorMessage(error));
   }
 }
 

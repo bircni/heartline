@@ -1,6 +1,7 @@
 import type { Incident, Maintenance, Overview, ServiceDetail } from '@heartline/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Harness, harness } from './helpers.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseConfig } from '../src/config/load.ts';
+import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
 
 let h: Harness;
 beforeEach(async () => {
@@ -188,6 +189,32 @@ describe('admin hardening', () => {
       .execute();
     expect(links).toEqual([]);
     expect((await h.request('/api/v1/admin/monitors/x', { cookie })).status).toBe(404);
+  });
+});
+
+describe('check now', () => {
+  it('reports a check that could not be recorded as an error, not as already running', async () => {
+    const cookie = await h.login();
+    vi.spyOn(h.runtime.engine, 'record').mockRejectedValueOnce(new Error('database is gone'));
+    const res = await h.request('/api/v1/admin/monitors/api/run', { method: 'POST', cookie });
+    expect(res.status).toBe(500);
+  });
+
+  it('keeps the schedule after a check that could not be recorded', async () => {
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG.replace('port: 1 }', 'port: 1, interval: 1s }'), {}));
+    const engine = h.runtime.engine;
+    const recordNow = engine.record.bind(engine);
+    let failed = false;
+    const calls = vi.spyOn(engine, 'record').mockImplementation(async (m, ...rest) => {
+      if (m.id !== 'api' || failed) return recordNow(m, ...rest);
+      failed = true;
+      throw new Error('database is gone');
+    });
+    await h.runtime.start();
+    await vi.waitFor(
+      () => expect(calls.mock.calls.filter(([m]) => m.id === 'api').length).toBeGreaterThan(1),
+      { timeout: 10_000, interval: 50 },
+    );
   });
 });
 
