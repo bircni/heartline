@@ -49,6 +49,15 @@ async function exercise(db: Db) {
     expect(await h.runtime.monitors.reconcile(withoutApi)).toEqual([{ id: 'api', name: 'API' }]);
     expect(await h.runtime.monitors.reconcile(withoutApi)).toEqual([]);
     expect(await h.runtime.monitors.purgeRemoved(Date.now() + 1)).toBe(1);
+    // Postgres refuses negative limits and numbers that are no bigint; the routes must not pass them on.
+    for (const path of [
+      '/incidents?limit=-1',
+      '/incidents?limit=0.5',
+      `/incidents?before=${'9'.repeat(20)}:x`,
+      '/admin/audit?before=1.5',
+      '/admin/audit?before=1e30',
+    ])
+      expect([path, (await h.request(`/api/v1${path}`, { cookie })).status]).toEqual([path, 200]);
   } finally {
     await h.close();
   }

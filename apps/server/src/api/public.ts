@@ -13,7 +13,7 @@ import { mcpAvailable } from '../auth/auth.ts';
 import { type Vars, requireScope } from '../auth/principal.ts';
 import type { AppContext } from '../context.ts';
 import { APP_NAME, APP_VERSION } from '../util/pkg.ts';
-import { daysParam } from './errors.ts';
+import { daysParam, intParam } from './errors.ts';
 import { rangeParams } from './range.ts';
 import { redactDetail, redactOverview, redactService, softwareVisibility } from './visibility.ts';
 
@@ -158,15 +158,17 @@ export function publicRoutes(app: AppContext) {
   });
 
   r.get('/incidents', async (c) => {
-    const limit = Math.min(Number(c.req.query('limit') ?? 50) || 50, 200);
+    const limit = intParam(c.req.query('limit'), 50, 200);
     const cursor = c.req.query('before')?.match(/^(\d+):(.+)$/);
+    // A cursor time past any timestamp bounds nothing (and Postgres refuses it as a bigint).
+    const cursorAt = Number(cursor?.[1]);
     const impact = c.req.query('impact');
     const state = c.req.query('state');
     const list = await app.incidents.list({
       activeOnly: c.req.query('active') === 'true' || state === 'open',
       resolvedOnly: state === 'resolved',
       limit,
-      before: cursor ? { createdAt: Number(cursor[1]), id: cursor[2]! } : undefined,
+      before: cursor && Number.isSafeInteger(cursorAt) ? { createdAt: cursorAt, id: cursor[2]! } : undefined,
       search: c.req.query('q')?.trim().slice(0, 200) || undefined,
       impact: impact && (IMPACTS as readonly string[]).includes(impact) ? (impact as Impact) : undefined,
       monitorId: c.req.query('service') || undefined,

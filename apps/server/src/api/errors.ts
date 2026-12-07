@@ -38,8 +38,13 @@ export async function body<T extends z.ZodType>(c: Context, schema: T): Promise<
   return schema.parse(raw);
 }
 
-export function daysParam(value: string | undefined, fallback: number): number {
+/** A whole number from the query: `fallback` unless it is at least 1, and at most `max`. */
+export function intParam(value: string | undefined, fallback: number, max: number): number {
   const n = value ? Number.parseInt(value, 10) : fallback;
   if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.min(n, MAX_RANGE_DAYS);
+  return Math.min(n, max);
+}
+
+export function daysParam(value: string | undefined, fallback: number): number {
+  return intParam(value, fallback, MAX_RANGE_DAYS);
 }

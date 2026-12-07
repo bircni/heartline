@@ -606,11 +606,13 @@ export function adminRoutes(app: AppContext) {
 
   // Audit log
   r.get('/audit', admin, async (c) => {
-    const before = Number(c.req.query('before'));
+    // Times are whole milliseconds, so a fraction rounds up; a time past any timestamp bounds nothing (and
+    // Postgres refuses both as a bigint).
+    const before = Math.ceil(Number(c.req.query('before')));
     return c.json(
       await app.audit.list({
         limit: Number.parseInt(c.req.query('limit') ?? '100', 10) || 100,
-        before: Number.isFinite(before) && before > 0 ? before : undefined,
+        before: Number.isSafeInteger(before) && before > 0 ? before : undefined,
         entityType: c.req.query('entityType') || undefined,
         entityId: c.req.query('entityId') || undefined,
         actor: c.req.query('actor') || undefined,

@@ -15,9 +15,10 @@ Public (or for any signed-in user when `site.public: false`):
 - `GET /api/v1/site`, `GET /api/v1/me`, `GET /api/v1/version`
 - `GET /api/v1/overview?days=90`, `GET /api/v1/services/:id?days=30`; add `&to=YYYY-MM-DD` to end the
   range on an earlier day (site time zone)
-- `GET /api/v1/incidents?limit=50` with optional `state=open|resolved`, `q` (title text), `impact`, `service`;
-  a full page sends `X-Next-Cursor`, pass it as `before` for the next one. `GET /api/v1/incidents/:id`,
-  `GET /api/v1/maintenance?state=active|upcoming|past`, `GET /api/v1/maintenance/:id`
+- `GET /api/v1/incidents?limit=50` (1 to 200) with optional `state=open|resolved`, `q` (title text),
+  `impact`, `service`; a full page sends `X-Next-Cursor`, pass it as `before` for the next one.
+  `GET /api/v1/incidents/:id`, `GET /api/v1/maintenance?state=active|upcoming|past`,
+  `GET /api/v1/maintenance/:id`
 - `GET /api/v1/report.csv?days=90`, `GET /api/v1/services/:id/report.csv` (both also take `to`)
 - `GET /api/v1/badge/:id.svg` (uptime over `?days=30`, `?kind=version` for a version badge),
   `GET /api/v1/incidents.atom`, `GET /api/v1/incidents.rss` (incidents and maintenance)

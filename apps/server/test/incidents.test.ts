@@ -281,6 +281,22 @@ describe('templates', () => {
       'patch-day',
     ]);
     expect((await req('/templates/slow-site', 'DELETE')).status).toBe(204);
+    const endless = await req('/templates', 'POST', {
+      kind: 'maintenance',
+      name: 'Endless',
+      title: 'Endless',
+      duration: '200000000000d',
+    });
+    expect(endless.status).toBe(400);
+    expect((await endless.json()).error).toContain('at most 36500d');
+    const long = await req('/templates', 'POST', {
+      kind: 'maintenance',
+      name: 'Long',
+      title: 'Long',
+      duration: '400d',
+    });
+    expect(long.status).toBe(201);
+    expect((await req('/templates/long', 'DELETE')).status).toBe(204);
 
     await h!.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
     list = await json(req('/templates'));

@@ -380,5 +380,11 @@ describe('incident history paging', () => {
     expect(await titles('impact=major')).toEqual(['Outage 3', 'Outage 1']);
     expect(await titles('service=api')).toEqual(['Outage 1', 'Outage 0']);
     expect(await titles('state=open')).toEqual(['Slow_search 100%']);
+
+    // Numbers out of range fall back to the defaults instead of failing.
+    for (const q of ['limit=0.5', 'limit=-1', 'limit=abc', `before=${'9'.repeat(20)}:x`]) {
+      const res = await h.request(`/api/v1/incidents?${q}`);
+      expect([q, res.status, (await res.json()).length]).toEqual([q, 200, 6]);
+    }
   });
 });

@@ -142,7 +142,7 @@ templates:
     name: Patch day
     title: Monthly OS patches
     body: Hosts reboot one at a time.
-    duration: 2h
+    duration: 2h # at most 36500d
     services: [web, api]
 ```
 

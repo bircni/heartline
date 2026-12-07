@@ -448,8 +448,8 @@ export const templateSchema = z.object({
   status: incidentStatusSchema.optional(),
   impact: impactSchema.optional(),
   services: z.array(affectedServiceSchema).default([]),
-  /** Length of a maintenance window. */
-  duration: duration.optional(),
+  /** Length of a maintenance window; bounded so start + duration stays a valid date. */
+  duration: duration.refine((ms) => ms <= 36_500 * 86_400_000, 'duration must be at most 36500d').optional(),
 });
 
 /** Lifecycle of a maintenance window; recurring windows only go scheduled → in progress → completed. */
