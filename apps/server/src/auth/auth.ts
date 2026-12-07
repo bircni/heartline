@@ -2,8 +2,9 @@ import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { mcp } from '@better-auth/mcp';
 import { APIError, betterAuth, type BetterAuthOptions } from 'better-auth';
+import { symmetricDecrypt } from 'better-auth/crypto';
 import { getMigrations } from 'better-auth/db/migration';
-import { genericOAuth, jwt } from 'better-auth/plugins';
+import { type Jwk, genericOAuth, jwt } from 'better-auth/plugins';
 import type { AppConfig } from '../config/schema.ts';
 import type { Db } from '../db/index.ts';
 import { type Env, basePathOf } from '../env.ts';
@@ -103,9 +104,23 @@ export function authOptions(
       },
     },
     plugins: [
-      jwt(),
       ...(mcpAvailable(env)
         ? [
+            // Signs the MCP access tokens. The UI never reads a JWT, so none is minted per session lookup.
+            jwt({
+              disableSettingJwtHeader: true,
+              // Keys encrypted with another AUTH_SECRET cannot sign; leaving them out makes better-auth
+              // create a new one, also when a replica still on the old secret adds one in a rolling restart.
+              adapter: {
+                getJwks: async (ctx) => {
+                  const keys = await ctx.context.adapter.findMany<Jwk>({ model: 'jwks' });
+                  const readable = await Promise.all(
+                    keys.map((k) => readableKey(ctx.context.secretConfig, k)),
+                  );
+                  return keys.filter((_, i) => readable[i]);
+                },
+              },
+            }),
             mcp({
               loginPage: `${prefix}/login`,
               consentPage: `${prefix}/consent`,
@@ -183,6 +198,36 @@ export type Auth = ReturnType<typeof createAuth>;
 export async function migrateAuth(env: Env, config: AppConfig, db: Db): Promise<void> {
   const { runMigrations } = await getMigrations(authOptions(env, config, db));
   await runMigrations();
+}
+
+/** Whether the current AUTH_SECRET decrypts a stored MCP signing key. */
+async function readableKey(
+  secret: Parameters<typeof symmetricDecrypt>[0]['key'],
+  key: { privateKey: string },
+): Promise<boolean> {
+  try {
+    await symmetricDecrypt({ key: secret, data: JSON.parse(key.privateKey) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The MCP signing key is stored encrypted with AUTH_SECRET. After the secret changed it cannot be read and
+ * is no longer used (see the jwt plugin above); this removes it at start. Access tokens signed with the old
+ * key stop working, and clients get new ones with their refresh token.
+ */
+export async function dropUnreadableSigningKeys(auth: Auth): Promise<void> {
+  const ctx = await auth.$context;
+  const keys = await ctx.adapter.findMany<{ id: string; privateKey: string }>({ model: 'jwks' });
+  let dropped = 0;
+  for (const key of keys) {
+    if (await readableKey(ctx.secretConfig, key)) continue;
+    await ctx.adapter.delete({ model: 'jwks', where: [{ field: 'id', value: key.id }] });
+    dropped++;
+  }
+  if (dropped) log.warn('AUTH_SECRET changed: replaced the MCP signing key', { keys: dropped });
 }
 
 /** Creates or updates the users listed in status.yaml (role and password follow the config). */

@@ -2,7 +2,14 @@ import { readFile, stat } from 'node:fs/promises';
 import { sha256 } from './util/ids.ts';
 import type { SiteInfo } from '@heartline/shared';
 import { parse } from 'yaml';
-import { type Auth, createAuth, mcpAvailable, migrateAuth, seedUsers } from './auth/auth.ts';
+import {
+  type Auth,
+  createAuth,
+  dropUnreadableSigningKeys,
+  mcpAvailable,
+  migrateAuth,
+  seedUsers,
+} from './auth/auth.ts';
 import { TokenService } from './auth/tokens.ts';
 import { PluginRegistry } from './checks/plugins.ts';
 import { ConfigError, parseConfig } from './config/load.ts';
@@ -63,6 +70,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   await migrateAuth(env, config, db);
 
   const auth: Auth = createAuth(env, config, db, opts.devOrigins, () => config);
+  if (mcpAvailable(env)) await dropUnreadableSigningKeys(auth);
   const plugins = new PluginRegistry(env.pluginsDir);
   await plugins.load();
   const monitors = new MonitorService(db);

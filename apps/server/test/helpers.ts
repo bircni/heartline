@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -148,4 +149,121 @@ export async function harness(configYaml = BASE_CONFIG, opts: HarnessOptions = {
       await runtime.stop();
     },
   };
+}
+
+/** The `name=value` pairs of a response's Set-Cookie headers, ready for a Cookie header. */
+export function cookiesOf(res: Response): string {
+  return res.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ');
+}
+
+export interface McpTokens {
+  clientId: string;
+  access_token: string;
+  refresh_token?: string;
+  scope: string;
+}
+
+/**
+ * Connects an MCP client the way Claude Code does: dynamic registration, PKCE, sign-in, consent and the
+ * code exchange. Returns the tokens.
+ */
+export async function mcpOAuth(
+  h: Harness,
+  opts: { scope?: string; email?: string; password?: string } = {},
+): Promise<McpTokens> {
+  const redirectUri = 'http://127.0.0.1:43210/callback';
+  const scope = opts.scope ?? 'openid offline_access status:read';
+  const client = await (
+    await h.request('/api/auth/oauth2/register', {
+      method: 'POST',
+      json: {
+        client_name: 'test client',
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        scope,
+      },
+    })
+  ).json();
+  const verifier = randomBytes(32).toString('base64url');
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: client.client_id,
+    redirect_uri: redirectUri,
+    scope,
+    state: 'state',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+    resource: `${BASE}/mcp`,
+  });
+  const first = await h.request(`/api/auth/oauth2/authorize?${query}`);
+  const login = new URL(first.headers.get('location') ?? '/', BASE);
+  const signIn = await h.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    json: {
+      email: opts.email ?? ADMIN.email,
+      password: opts.password ?? ADMIN.password,
+      oauth_query: login.search.slice(1),
+    },
+  });
+  const cookie = cookiesOf(signIn);
+  let next = (await signIn.json()).url as string | null | undefined;
+  let code: string | null = null;
+  for (let i = 0; i < 5 && next && !code; i++) {
+    const u = new URL(next, BASE);
+    if (u.origin + u.pathname === redirectUri) code = u.searchParams.get('code');
+    else if (u.pathname === '/consent') {
+      const consent = await h.request('/api/auth/oauth2/consent', {
+        method: 'POST',
+        cookie,
+        json: { accept: true, oauth_query: u.search.slice(1) },
+      });
+      next = (await consent.json()).url;
+    } else next = (await h.request(u.pathname + u.search, { cookie })).headers.get('location');
+  }
+  if (!code) throw new Error('the authorization did not return a code');
+  const res = await h.request('/api/auth/oauth2/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+      client_id: client.client_id,
+      code_verifier: verifier,
+      resource: `${BASE}/mcp`,
+    }).toString(),
+  });
+  if (res.status !== 200) throw new Error(`token exchange failed: ${res.status} ${await res.text()}`);
+  return { ...(await res.json()), clientId: client.client_id };
+}
+
+/** The refresh_token grant of an MCP client. */
+export function mcpRefresh(h: Harness, tokens: McpTokens): Promise<TestResponse> {
+  return h.request('/api/auth/oauth2/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token ?? '',
+      client_id: tokens.clientId,
+      resource: `${BASE}/mcp`,
+    }).toString(),
+  });
+}
+
+/** Lists the MCP tools with an OAuth access token or API token; returns the HTTP status. */
+export async function mcpStatus(h: Harness, token: string): Promise<number> {
+  const res = await h.request('/mcp', {
+    method: 'POST',
+    token,
+    headers: { accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+    json: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+  });
+  await res.body?.cancel();
+  return res.status;
 }
