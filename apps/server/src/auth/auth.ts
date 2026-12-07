@@ -9,7 +9,7 @@ import { getMigrations } from 'better-auth/db/migration';
 import { type Jwk, genericOAuth, jwt } from 'better-auth/plugins';
 import type { AppConfig } from '../config/schema.ts';
 import type { Db } from '../db/index.ts';
-import { type Env, basePathOf } from '../env.ts';
+import { type Env, basePathOf, isLoopbackHost } from '../env.ts';
 import { type AuditService, SYSTEM } from '../services/audit.ts';
 import { log } from '../util/log.ts';
 import { OAUTH_SCOPES, isRole, roleFromGroups } from './roles.ts';
@@ -17,9 +17,6 @@ import { OAUTH_SCOPES, isRole, roleFromGroups } from './roles.ts';
 export function mcpResource(baseUrl: string): string {
   return `${baseUrl}/mcp`;
 }
-
-const isLoopbackHost = (hostname: string) =>
-  hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 
 /**
  * MCP authorization requires an HTTPS resource URL (plain HTTP only on loopback, for development), so

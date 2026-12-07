@@ -382,7 +382,8 @@ proxies alone, or they can send their own header.
 | --------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `BASE_URL`                  | `http://localhost:$PORT`. Public URL, used for links, OAuth and the MCP resource; may have a sub-path |
 | `MCP_ENABLED`               | `true`; `false` turns MCP off. MCP is also off when `BASE_URL` is plain HTTP and not loopback         |
-| `AUTH_SECRET`               | required in production                                                                                |
+| `AUTH_SECRET`               | required; 32+ random characters (`openssl rand -hex 24`). Only optional in development, see below     |
+| `NODE_ENV`                  | unset; `production` (set in the container) always requires `AUTH_SECRET`                              |
 | `DATABASE_URL`              | `sqlite:./data/status.db` or `postgres://…`                                                           |
 | `CONFIG_PATH`               | `status.yaml`                                                                                         |
 | `PLUGINS_DIR`               | `plugins`                                                                                             |
@@ -397,6 +398,11 @@ proxies alone, or they can send their own header.
 
 `AUTH_SECRET` may also be given as `BETTER_AUTH_SECRET`; `site.baseUrl` in the config wins over `BASE_URL`.
 Proxy variables are read in either case; `NODE_USE_ENV_PROXY` is not needed. `ignoreTls` checks go through the proxy too, without verifying the target's certificate.
+
+Without `NODE_ENV=production` and with a loopback `BASE_URL` (`localhost`, `127.0.0.1`, `[::1]`), heartline
+runs for development: without `AUTH_SECRET` it uses a public development secret, and it trusts the Vite dev
+server at `http://localhost:5173` for sign-in. Anywhere else it refuses to start without `AUTH_SECRET` or
+with an example value that contains `change-me`.
 
 ### Changing `AUTH_SECRET`
 

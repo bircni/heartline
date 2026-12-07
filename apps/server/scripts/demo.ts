@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from '../src/app.ts';
 import { bootstrap } from '../src/bootstrap.ts';
 import { loadConfig } from '../src/config/load.ts';
-import { readEnv } from '../src/env.ts';
+import { checkSecret, devOrigins, readEnv } from '../src/env.ts';
 import type { Db } from '../src/db/index.ts';
 import { p95 } from '../src/status/engine.ts';
 import { newId } from '../src/util/ids.ts';
@@ -242,7 +242,8 @@ async function seed(db: Db, ids: string[], timezone: string, rawDays: number, no
 
 const env = readEnv();
 const config = await loadConfig(env.configPath);
-const runtime = await bootstrap({ env, config, devOrigins: ['http://localhost:5173'] });
+checkSecret(env);
+const runtime = await bootstrap({ env, config, devOrigins: devOrigins(env) });
 await seed(
   runtime.db,
   runtime.monitors.list().map((m) => m.id),

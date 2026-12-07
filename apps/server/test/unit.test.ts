@@ -9,6 +9,7 @@ import { parsePingOutput, pingArgs } from '../src/checks/network.ts';
 import { interpretPluginOutput } from '../src/checks/plugins.ts';
 import { ConfigError, interpolateEnv, parseConfig } from '../src/config/load.ts';
 import { configSchema, oidcProviderSchema } from '../src/config/schema.ts';
+import { checkSecret, devOrigins, readEnv } from '../src/env.ts';
 import { render, teamsPayload } from '../src/notify/index.ts';
 import { confirmMail } from '../src/notify/subscriber-mail.ts';
 import { periodOf } from '../src/scheduler/scheduler.ts';
@@ -518,5 +519,27 @@ describe('newOrderedId', () => {
       expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect([...ids].sort()).toEqual(ids);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('environment', () => {
+  it('needs a real AUTH_SECRET, except for development on a loopback BASE_URL', () => {
+    const local = readEnv({});
+    expect(() => checkSecret(local)).not.toThrow();
+    expect(devOrigins(local)).toEqual(['http://localhost:5173']);
+    // Run from source without NODE_ENV on a public URL: that is no development setup.
+    const fromSource = readEnv({ BASE_URL: 'https://status.example.com' });
+    expect(() => checkSecret(fromSource)).toThrow(/AUTH_SECRET must be set/);
+    expect(devOrigins(fromSource)).toEqual([]);
+    expect(() => checkSecret(readEnv({ NODE_ENV: 'production', AUTH_SECRET: '' }))).toThrow(
+      /AUTH_SECRET must be set/,
+    );
+    // The placeholder of the example Secret is public.
+    expect(() =>
+      checkSecret(readEnv({ NODE_ENV: 'production', AUTH_SECRET: 'change-me-to-48-random-characters' })),
+    ).toThrow(/example value/);
+    const real = readEnv({ BASE_URL: 'https://status.example.com', BETTER_AUTH_SECRET: 'f'.repeat(48) });
+    expect(() => checkSecret(real)).not.toThrow();
+    expect(real.authSecret).toBe('f'.repeat(48));
   });
 });
