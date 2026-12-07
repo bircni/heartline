@@ -176,7 +176,9 @@ export class SubscriberService {
     if (!this.emailEnabled) throw new ValidationError('e-mail subscriptions are not available');
     const email = input.email.trim().toLowerCase();
     const components =
-      input.components === 'all' ? null : input.components.filter((id) => this.#monitors.get(id));
+      input.components === 'all'
+        ? null
+        : [...new Set(input.components)].filter((id) => this.#monitors.get(id));
     const events = this.#events(input.events);
     const db = this.#db.kysely;
     let s = await db.selectFrom('subscribers').selectAll().where('email', '=', email).executeTakeFirst();
@@ -211,7 +213,11 @@ export class SubscriberService {
       const id = s.id;
       await trx.deleteFrom('subscriber_components').where('subscriber_id', '=', id).execute();
       for (const c of components ?? [])
-        await trx.insertInto('subscriber_components').values({ subscriber_id: id, monitor_id: c }).execute();
+        await trx
+          .insertInto('subscriber_components')
+          .values({ subscriber_id: id, monitor_id: c })
+          .onConflict((oc) => oc.columns(['subscriber_id', 'monitor_id']).doNothing())
+          .execute();
       if (input.incidentId)
         await trx
           .insertInto('subscriber_incidents')

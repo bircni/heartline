@@ -139,6 +139,26 @@ describe('subscribers', () => {
     ).toBe(400);
   });
 
+  it('get the same answer for repeated service ids, subscribed or not', async () => {
+    h = await harness(yaml());
+    await subscribe('active@example.com');
+    await h.request('/api/v1/subscribers', { method: 'POST', json: { email: 'pending@example.com' } });
+    const statuses = [];
+    for (const email of ['active@example.com', 'pending@example.com', 'new@example.com'])
+      statuses.push(
+        (
+          await h.request('/api/v1/subscribers', {
+            method: 'POST',
+            json: { email, components: ['api', 'api'] },
+          })
+        ).status,
+      );
+    expect(statuses).toEqual([202, 202, 202]);
+    const cookie = await h.login();
+    const list = await (await h.request('/api/v1/admin/subscribers', { cookie })).json();
+    expect(list.find((s: { email: string }) => s.email === 'new@example.com').components).toEqual(['api']);
+  });
+
   it('reject tampered, expired and stale links', async () => {
     h = await harness(yaml());
     await h.request('/api/v1/subscribers', { method: 'POST', json: { email: 'bob@example.com' } });
