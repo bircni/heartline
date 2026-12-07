@@ -511,7 +511,20 @@ export async function migrateTo(db: Kysely<any>, name: string): Promise<void> {
   if (error) throw error;
 }
 
+/** Migrations the database has run that this version does not know: a newer heartline upgraded it. */
+async function unknownMigrations(db: Kysely<any>): Promise<string[]> {
+  const tables = await db.introspection.getTables();
+  if (!tables.some((t) => t.name === 'hl_migrations')) return [];
+  const rows: { name: string }[] = await db.selectFrom('hl_migrations').select('name').execute();
+  return rows.map((r) => r.name).filter((name) => !(name in migrations));
+}
+
 export async function migrate(db: Kysely<any>): Promise<void> {
+  const newer = await unknownMigrations(db);
+  if (newer.length)
+    throw new Error(
+      `the database was upgraded by a newer version of heartline (${newer.join(', ')}); run that version, or restore a backup from before the upgrade`,
+    );
   const migrator = new Migrator({
     db,
     provider,
@@ -519,9 +532,12 @@ export async function migrate(db: Kysely<any>): Promise<void> {
     migrationLockTableName: 'hl_migrations_lock',
   });
   const { error, results } = await migrator.migrateToLatest();
-  for (const r of results ?? []) {
-    if (r.status === 'Error') throw new Error(`migration ${r.migrationName} failed`);
-  }
+  const failed = results?.find((r) => r.status === 'Error');
+  if (failed)
+    throw new Error(
+      `migration ${failed.migrationName} failed: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
   if (error) throw error;
 }
 
