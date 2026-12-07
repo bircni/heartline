@@ -179,10 +179,19 @@ describe('subscribers', () => {
     const signUp = () =>
       h!.request('/api/v1/subscribers', { method: 'POST', json: { email: 'retry@example.com' } });
     // The outbox write fails once, e.g. on a full disk.
-    await sql`create trigger outbox_down before insert on subscriber_deliveries
-      begin select raise(abort, 'disk full'); end`.execute(db);
+    const pg = h.runtime.db.kind === 'postgres';
+    if (pg) {
+      await sql`create function disk_full() returns trigger language plpgsql
+        as $$ begin raise exception 'disk full'; end $$`.execute(db);
+      await sql`create trigger outbox_down before insert on subscriber_deliveries
+        for each row execute function disk_full()`.execute(db);
+    } else
+      await sql`create trigger outbox_down before insert on subscriber_deliveries
+        begin select raise(abort, 'disk full'); end`.execute(db);
     expect((await signUp()).status).toBe(500);
-    await sql`drop trigger outbox_down`.execute(db);
+    await (
+      pg ? sql`drop trigger outbox_down on subscriber_deliveries` : sql`drop trigger outbox_down`
+    ).execute(db);
     expect((await signUp()).status).toBe(202);
     await h.runtime.subscribers.dispatch();
     expect(h.mails.map((m) => m.to)).toEqual(['retry@example.com']);

@@ -1,11 +1,11 @@
 import type { Kysely } from 'kysely';
 import { describe, expect, it } from 'vitest';
-import { openDb } from '../src/db/index.ts';
 import { migrate, migrateTo } from '../src/db/migrations.ts';
+import { testDb } from './helpers.ts';
 
 describe('migrations', () => {
-  it('leave a SQLite database as it was when one fails halfway', async () => {
-    const db = openDb('sqlite::memory:');
+  it('leave the database as it was when one fails halfway', async () => {
+    const db = testDb();
     await migrateTo(db.kysely, '0005_groups');
     // 0006 adds columns to incidents first and creates templates last.
     await db.kysely.schema.createTable('templates').addColumn('id', 'text').execute();
@@ -18,16 +18,16 @@ describe('migrations', () => {
   });
 
   it('name the database error when one fails', async () => {
-    const db = openDb('sqlite::memory:');
+    const db = testDb();
     await db.kysely.schema.createTable('monitors').addColumn('id', 'text').execute();
     await expect(migrate(db.kysely)).rejects.toThrow(
-      /migration 0001_initial failed: table "?monitors"? already exists/,
+      /migration 0001_initial failed: (table|relation) "?monitors"? already exists/,
     );
     await db.close();
   });
 
   it('say so when a newer heartline has upgraded the database', async () => {
-    const db = openDb('sqlite::memory:');
+    const db = testDb();
     await migrate(db.kysely);
     await (db.kysely as Kysely<any>)
       .insertInto('hl_migrations')

@@ -3,10 +3,9 @@ import type { Kysely } from 'kysely';
 // oxlint-disable-next-line import/default
 import rrulePkg from 'rrule';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openDb } from '../src/db/index.ts';
 import { migrate, migrateTo } from '../src/db/migrations.ts';
 import { MaintenanceService } from '../src/services/maintenance.ts';
-import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness, testDb } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -508,7 +507,7 @@ describe('stored recurrence rules', () => {
 
 describe('maintenance migration', () => {
   it('sets the status of one-off windows from their times', async () => {
-    const db = openDb('sqlite::memory:');
+    const db = testDb();
     await migrateTo(db.kysely, '0006_incident_components');
     const now = Date.now();
     const row = (id: string, start: number, end: number, recurrence: string | null = null) => ({

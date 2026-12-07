@@ -3,9 +3,8 @@ import { deriveImpact, markdownToText, renderMarkdown } from '@heartline/shared'
 import type { Kysely } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../src/config/load.ts';
-import { openDb } from '../src/db/index.ts';
 import { migrate, migrateTo } from '../src/db/migrations.ts';
-import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness, testDb } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -327,7 +326,7 @@ describe('templates', () => {
 
 describe('incident migration', () => {
   it('gives affected services the status their incident impact stood for', async () => {
-    const db = openDb('sqlite::memory:');
+    const db = testDb();
     await migrateTo(db.kysely, '0005_groups');
     const k = db.kysely as Kysely<any>;
     const t = 1_700_000_000_000;

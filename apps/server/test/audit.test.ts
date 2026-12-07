@@ -1,10 +1,9 @@
 import type { AuditEntryDto } from '@heartline/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRateStore, RateLimiter, rateKey } from '../src/api/rate-limit.ts';
-import { openDb } from '../src/db/index.ts';
 import { migrate } from '../src/db/migrations.ts';
 import { redact } from '../src/services/audit.ts';
-import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness, testDb } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -244,7 +243,7 @@ describe('rate limiting', () => {
   });
 
   it('shares strict buckets between replicas on one database and resets with the window', async () => {
-    const db = openDb('sqlite::memory:');
+    const db = testDb();
     await migrate(db.kysely);
     const a = new RateLimiter(db);
     const b = new RateLimiter(db);

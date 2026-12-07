@@ -1,15 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { PGlite, types } from '@electric-sql/pglite';
 import { type Overview, monitorSpecSchema } from '@heartline/shared';
-import { Kysely, PGliteDialect, sql } from 'kysely';
+import { sql } from 'kysely';
 import type pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pruneOAuthClients, revokeAccess } from '../src/auth/auth.ts';
 import { parseConfig } from '../src/config/load.ts';
 import type { Db } from '../src/db/index.ts';
 import { openDb } from '../src/db/index.ts';
-import type { Database } from '../src/db/schema.ts';
-import { BASE_CONFIG, type Harness, harness, mcpOAuth, mcpRefresh } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness, mcpOAuth, mcpRefresh, pgliteDb } from './helpers.ts';
 
 /** BASE_CONFIG with a mail server, so visitors can subscribe. */
 const CONFIG = BASE_CONFIG.replace(
@@ -123,11 +121,7 @@ async function exercise(db: Db) {
 describe('postgres (PGlite)', () => {
   it('runs migrations and the status flow', async () => {
     expect.hasAssertions();
-    const pglite = new PGlite({
-      parsers: { [types.INT8]: (v: string) => Number(v), [types.NUMERIC]: (v: string) => Number(v) },
-    });
-    const kysely = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
-    await exercise({ kind: 'postgres', kysely, pool: null, close: () => kysely.destroy() });
+    await exercise(pgliteDb());
   }, 60_000);
 });
 

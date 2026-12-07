@@ -4,12 +4,30 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { PGlite, types } from '@electric-sql/pglite';
 import { type ServerType, serve } from '@hono/node-server';
+import { Kysely, PGliteDialect } from 'kysely';
 import { createApp } from '../src/app.ts';
 import { type Runtime, bootstrap } from '../src/bootstrap.ts';
 import { parseConfig } from '../src/config/load.ts';
 import { type Db, openDb } from '../src/db/index.ts';
+import type { Database } from '../src/db/schema.ts';
 import type { Env } from '../src/env.ts';
+
+/** The database the harness runs on: SQLite in memory, or with `TEST_DB=pglite` Postgres in this process (PGlite). */
+const TEST_DB = process.env.TEST_DB === 'pglite' ? 'pglite' : 'sqlite';
+
+/** A new in-process Postgres; bigint and numeric come back as numbers, as the server sets up `pg`. */
+export function pgliteDb(): Db {
+  const pglite = new PGlite({
+    parsers: { [types.INT8]: (v: string) => Number(v), [types.NUMERIC]: (v: string) => Number(v) },
+  });
+  const kysely = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
+  return { kind: 'postgres', kysely, pool: null, close: () => kysely.destroy() };
+}
+
+/** A new, empty database of the kind `TEST_DB` names. */
+export const testDb = (): Db => (TEST_DB === 'pglite' ? pgliteDb() : openDb('sqlite::memory:'));
 
 export const BASE = 'http://localhost:3999';
 export const ADMIN = { email: 'admin@test.local', password: 'correct-horse-battery' };
@@ -97,7 +115,7 @@ export async function harness(configYaml = BASE_CONFIG, opts: HarnessOptions = {
   const runtime = await bootstrap({
     env,
     config: parseConfig(configYaml, {}),
-    db: opts.db ?? openDb('sqlite::memory:'),
+    db: opts.db ?? testDb(),
     fetchImpl,
     mailTransport: {
       sendMail: async (m) => {

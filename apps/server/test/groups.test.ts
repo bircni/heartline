@@ -1,12 +1,10 @@
-import { PGlite, types } from '@electric-sql/pglite';
 import type { AdminMonitor, GroupDto, Overview } from '@heartline/shared';
-import { Kysely, PGliteDialect } from 'kysely';
+import type { Kysely } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../src/config/load.ts';
 import { type Db, openDb } from '../src/db/index.ts';
 import { migrate, migrateTo } from '../src/db/migrations.ts';
-import type { Database } from '../src/db/schema.ts';
-import { ADMIN, type Harness, harness } from './helpers.ts';
+import { ADMIN, type Harness, harness, pgliteDb, testDb } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -99,7 +97,7 @@ describe('groups migration', () => {
   });
 
   it('keeps UI monitors with the group of their name when status.yaml gives groups their own ids', async () => {
-    const db = openDb('sqlite::memory:');
+    const db = testDb();
     await migrateTo(db.kysely, '0004_audit_rate_limits');
     const now = Date.now();
     const row = (id: string, group: string, source: 'config' | 'db', position: number) => ({
@@ -162,9 +160,7 @@ describe('groups migration', () => {
 
   it('turns group names into groups on Postgres', async () => {
     expect.hasAssertions();
-    const pglite = new PGlite({ parsers: { [types.INT8]: (v: string) => Number(v) } });
-    const kysely = new Kysely<Database>({ dialect: new PGliteDialect({ pglite }) });
-    const db: Db = { kind: 'postgres', kysely, pool: null, close: () => kysely.destroy() };
+    const db = pgliteDb();
     await checkUpgrade(db);
     await db.close();
   }, 60_000);
