@@ -21,7 +21,7 @@ import { dayRange, lastDays } from '../util/time.ts';
 import type { GroupService } from './groups.ts';
 import { dayKey, impactStatus } from '@heartline/shared';
 import type { IncidentOverride, IncidentService } from './incidents.ts';
-import type { MaintenanceService } from './maintenance.ts';
+import { type MaintenanceService, covers } from './maintenance.ts';
 import type { LoadedMonitor, MonitorService } from './monitors.ts';
 
 type Rollup = Omit<DailyRollupTable, 'monitor_id'>;
@@ -450,7 +450,6 @@ export class QueryService {
         .groupBy(sql`checked_at / ${sql.lit(bucketMs)}`)
         .orderBy('bucket')
         .execute(),
-      // Few rows: maintenance is not stored per check, so failures are replayed against the windows.
       db
         .selectFrom('check_results')
         .select(['checked_at', 'status'])
@@ -460,11 +459,12 @@ export class QueryService {
         .where('status', 'not in', ['up', 'unknown'])
         .execute(),
     ]);
+    const windows = this.#d.maintenance.spans(id, end - span, end);
     const counts = new Map<number, { down: number; degraded: number; maintenance: number }>();
     for (const f of failed) {
       const key = Math.floor(f.checked_at / bucketMs);
       const c = counts.get(key) ?? { down: 0, degraded: 0, maintenance: 0 };
-      if (f.status === 'maintenance' || this.#d.maintenance.isActive(id, f.checked_at)) c.maintenance++;
+      if (f.status === 'maintenance' || covers(windows, f.checked_at)) c.maintenance++;
       else if (f.status === 'down') c.down++;
       else c.degraded++;
       counts.set(key, c);

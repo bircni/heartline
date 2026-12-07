@@ -78,6 +78,28 @@ function lastStarted(w: Window, at: number): { start: number; end: number } | nu
   return prev ? { start: prev.getTime(), end: prev.getTime() + length } : null;
 }
 
+/** When a one-off window covered its services: a start or end posted by hand wins over the plan. */
+function oneOffSpan(w: Window): { start: number; end: number } {
+  if (w.status === 'scheduled') return { start: w.startsAt, end: w.endsAt };
+  const start = Math.min(w.startsAt, w.startedAt ?? w.startsAt);
+  if (w.status === 'completed') return { start, end: w.completedAt ?? w.endsAt };
+  return { start, end: Infinity };
+}
+
+/** Whether `at` falls in one of the sorted, non-overlapping `[start, end)` spans. */
+export function covers(spans: [number, number][], at: number): boolean {
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [start, end] = spans[mid] as [number, number];
+    if (at < start) hi = mid - 1;
+    else if (at >= end) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
 const SENTENCE: Record<Exclude<MaintenanceEventKind, 'update'>, string> = {
   scheduled: 'Maintenance is scheduled.',
   reminder: 'Maintenance starts soon.',
@@ -160,6 +182,34 @@ export class MaintenanceService {
       if (w.services.length && !w.services.includes(monitorId)) return false;
       return this.#activeAt(w, at);
     });
+  }
+
+  /**
+   * When the windows covering the service ran, or are planned to run, between `from` and `to`, as sorted,
+   * merged `[start, end)` spans. Checks are matched against these, as maintenance is not stored per check.
+   */
+  spans(monitorId: string, from: number, to: number): [number, number][] {
+    const all: [number, number][] = [];
+    for (const w of this.#windows) {
+      if (w.services.length && !w.services.includes(monitorId)) continue;
+      if (!w.recurrence) {
+        const s = oneOffSpan(w);
+        if (s.start <= to && s.end > from) all.push([s.start, s.end]);
+        continue;
+      }
+      const length = w.endsAt - w.startsAt;
+      const rule = parseRecurrence(w.startsAt, w.recurrence);
+      for (const d of rule.between(new Date(from - length), new Date(to), true))
+        all.push([d.getTime(), d.getTime() + length]);
+    }
+    all.sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const [start, end] of all) {
+      const last = merged.at(-1);
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    return merged;
   }
 
   #activeAt(w: Window, at: number): boolean {

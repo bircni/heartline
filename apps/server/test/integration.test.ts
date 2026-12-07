@@ -209,6 +209,39 @@ describe('status engine', () => {
     expect(quarter.series).toHaveLength(90);
   });
 
+  it('marks failures in the trace by when maintenance ran, not by the windows of today', async () => {
+    const cookie = await h.login();
+    const now = Date.now();
+    const HOUR = 3_600_000;
+    const window = (startsAt: number, endsAt: number) =>
+      h.request('/api/v1/admin/maintenance', {
+        method: 'POST',
+        cookie,
+        json: {
+          title: 'Upgrade',
+          startsAt: new Date(startsAt).toISOString(),
+          endsAt: new Date(endsAt).toISOString(),
+          services: ['api'],
+          notify: false,
+        },
+      });
+    const states = async () =>
+      ((await (await h.request('/api/v1/services/api?days=1')).json()) as ServiceDetail).series.map(
+        (p) => p.state,
+      );
+    await window(now - 3 * HOUR, now - 2 * HOUR);
+    await record('api', 'down', now - 5 * HOUR);
+    await record('api', 'down', now - 2.5 * HOUR);
+    expect(await states()).toEqual(['down', 'maintenance']);
+
+    // Once the window is completed, and while another one runs.
+    await h.runtime.maintenance.tick(now);
+    expect(await states()).toEqual(['down', 'maintenance']);
+    await window(now - 60_000, now + HOUR);
+    await h.runtime.maintenance.tick(now);
+    expect(await states()).toEqual(['down', 'maintenance']);
+  });
+
   it('exports a CSV report', async () => {
     await record('web', 'up');
     const res = await h.request('/api/v1/services/web/report.csv?days=2');
