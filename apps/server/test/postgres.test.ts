@@ -68,9 +68,12 @@ describe('postgres (PGlite)', () => {
 /** A pool with one connection that answers the leader election and can fail like a dropped socket. */
 function lockPool(lockQuery: () => Promise<unknown> = async () => ({ rows: [{ locked: true }] })) {
   const client = Object.assign(new EventEmitter(), {
+    queries: [] as string[],
     released: [] as unknown[],
-    query: (text: string) =>
-      text.includes('pg_try_advisory_lock') ? lockQuery() : Promise.resolve({ rows: [] }),
+    query: (text: string) => {
+      client.queries.push(text);
+      return text.includes('pg_try_advisory_lock') ? lockQuery() : Promise.resolve({ rows: [] });
+    },
     release: (error?: unknown) => void client.released.push(error),
   });
   return { client, pool: { connect: async () => client } as unknown as pg.Pool };
@@ -118,6 +121,14 @@ describe('postgres connection loss', () => {
     expect(client.released).toEqual([true]);
   });
 
+  it('has Postgres probe the session that holds the lock', async () => {
+    const { client, pool } = lockPool();
+    h = await harness(undefined, { db: { ...openDb('sqlite::memory:'), pool } });
+    await h.runtime.scheduler.start();
+    expect(client.queries.join('\n')).toMatch(/tcp_keepalives_idle = 30\b/);
+    expect(client.queries.join('\n')).toMatch(/tcp_user_timeout = 60000\b/);
+  });
+
   it('frees the connection when the election query fails', async () => {
     const { client, pool } = lockPool(() => Promise.reject(new Error('Connection terminated unexpectedly')));
     h = await harness(undefined, { db: { ...openDb('sqlite::memory:'), pool } });
@@ -144,11 +155,22 @@ describe.skipIf(!docker)('postgres (container)', () => {
       const a = await harness(undefined, { db: openDb(container.getConnectionUri()) });
       const b = await harness(undefined, { db: openDb(container.getConnectionUri()) });
       const other = openDb(container.getConnectionUri());
+      const sessions: pg.PoolClient[] = [];
+      for (const h of [a, b]) h.runtime.db.pool?.on('acquire', (c: pg.PoolClient) => sessions.push(c));
       try {
         await a.runtime.scheduler.start();
         await b.runtime.scheduler.start();
         expect([a.runtime.scheduler.isLeader, b.runtime.scheduler.isLeader].filter(Boolean)).toHaveLength(1);
         const [leader, follower] = a.runtime.scheduler.isLeader ? [a, b] : [b, a];
+
+        // Postgres probes the lock session, so the lock of a leader whose host vanished frees up quickly.
+        const { rows } = await sql<{ pid: number }>`select pid from pg_locks
+          where locktype = 'advisory' and objid = 7271337 and granted`.execute(other.kysely);
+        const lock = sessions.find((c) => (c as unknown as { processID: number }).processID === rows[0]?.pid);
+        expect((await lock?.query('show tcp_keepalives_idle'))?.rows).toEqual([
+          { tcp_keepalives_idle: '30' },
+        ]);
+        expect((await lock?.query('show tcp_user_timeout'))?.rows).toEqual([{ tcp_user_timeout: '60000' }]);
 
         // A database restart ends every connection: the leader gives up its lock, nobody crashes.
         await sql`select pg_terminate_backend(pid) from pg_stat_activity

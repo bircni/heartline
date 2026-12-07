@@ -129,6 +129,18 @@ export class Scheduler {
     lockClient.on('error', (error) => this.#lostLock(lockClient, error));
     this.#lockClient = lockClient;
     this.#becomeLeader();
+    // Should this host vanish without closing the connection, Postgres only ends the session, and frees
+    // the lock for another replica, once TCP keepalives give up: after about two hours by default.
+    try {
+      await lockClient.query(
+        'set tcp_keepalives_idle = 30; set tcp_keepalives_interval = 10; set tcp_keepalives_count = 3',
+      );
+      // Keepalives probe only an idle connection, not one whose last reply was never acknowledged. Separate,
+      // so the keepalives stay on with Postgres before 12, which does not know this setting.
+      await lockClient.query('set tcp_user_timeout = 60000');
+    } catch (error) {
+      log.warn('could not shorten keepalives on the scheduler lock connection', { error });
+    }
   }
 
   /** Stops running checks once the session that holds the lock has failed; the next election starts over. */
