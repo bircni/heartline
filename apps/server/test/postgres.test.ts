@@ -145,7 +145,8 @@ const docker = await import('testcontainers')
     () => false,
   );
 
-describe.skipIf(!docker)('postgres (container)', () => {
+// CI runners have Docker; there a missing container runtime fails the run instead of skipping these.
+describe.skipIf(!docker && !process.env.CI)('postgres (container)', () => {
   it('works against real Postgres and elects exactly one scheduler leader', async () => {
     expect.hasAssertions();
     const { PostgreSqlContainer } = await import('@testcontainers/postgresql');
@@ -213,6 +214,11 @@ describe.skipIf(!docker)('postgres (container)', () => {
         await follower.runtime.scheduler.stop();
         await follower.runtime.scheduler.start();
         expect(follower.runtime.scheduler.isLeader).toBe(true);
+        // A replica that shuts down hands the lock over at once.
+        await follower.runtime.scheduler.stop();
+        await leader.runtime.scheduler.stop();
+        await leader.runtime.scheduler.start();
+        expect(leader.runtime.scheduler.isLeader).toBe(true);
       } finally {
         await a.close();
         await b.close();

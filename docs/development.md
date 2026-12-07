@@ -5,7 +5,7 @@ Requires Node 26 and pnpm 12.
 ```sh
 pnpm install
 pnpm dev          # API on :3000 (dev/status.yaml) + UI on :5173
-pnpm test         # unit, integration, PGlite and (with Docker) Postgres tests
+pnpm test         # unit, integration, PGlite and (with Docker, always in CI) Postgres tests
 pnpm e2e          # Playwright against the built UI
 pnpm check        # lint, format, typecheck, test and build across all projects
 pnpm affected     # the same plus e2e, only for projects changed since main

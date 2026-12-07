@@ -47,7 +47,10 @@
         "inputs": [
           "default",
           "^production",
-          "{workspaceRoot}/docs/*.md"
+          "{workspaceRoot}/docs/*.md",
+          {
+            "env": "CI"
+          }
         ]
       }
     }

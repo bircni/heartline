@@ -32,7 +32,7 @@
       "cache": true
     },
     "typecheck": { "inputs": ["default", "^production"], "cache": true },
-    "test": { "inputs": ["default", "^production"], "cache": true },
+    "test": { "inputs": ["default", "^production", { "env": "CI" }], "cache": true },
     "lint": { "inputs": ["default", "{workspaceRoot}/.oxlintrc.json"], "cache": true },
     "format:check": { "inputs": ["default", "{workspaceRoot}/.oxfmtrc.json"], "cache": true },
     "e2e": {
