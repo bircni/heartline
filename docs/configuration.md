@@ -78,6 +78,10 @@ groups:
 | `provider` | `provider`, `url`, `components`, `window`, `m365`, see [third-party services](#third-party-services)                                                                   |
 | `push`     | `interval` (expected heartbeat), `grace`, `heartbeat`, `token`, see [push monitors](#push-monitors)                                                                    |
 
+Durations take a unit: `800ms`, `30s`, `5m`, `1h30m`, `1d`. A number without one counts as
+milliseconds, so write `interval: 60s`, not `interval: 60`. `interval` is at least `1s` and `timeout`
+between `100ms` and `24d`.
+
 Add a `software` block to track the running version and its vulnerabilities, see
 [software.md](software.md).
 

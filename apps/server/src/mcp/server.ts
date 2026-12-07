@@ -56,6 +56,10 @@ function fmtPct(v: number | null): string {
   return v === null ? 'no data' : `${v.toFixed(2)}%`;
 }
 
+// Agents tend to send `interval: 60` meaning seconds.
+const SPEC_HINT =
+  'Monitor spec as in status.yaml. Durations take a unit, e.g. interval: "60s"; a bare number is milliseconds.';
+
 /** Builds the MCP server for one request; tools check the caller's effective scope. */
 export function buildMcpServer(app: AppContext, principal: Principal): McpServer {
   const server = new McpServer(
@@ -347,7 +351,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
         'Add a UI-managed monitor (http, tcp, dns, tls, icmp, plugin, or provider for a third-party status page such as github, atlassian-jira, slack, google-workspace or m365).',
       inputSchema: z.object({
         group: z.string().describe('Group id or name; a new name creates the group'),
-        spec: z.record(z.string(), z.unknown()),
+        spec: z.record(z.string(), z.unknown()).describe(SPEC_HINT),
       }),
     },
     async ({ group, spec }) =>
@@ -375,7 +379,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
       inputSchema: z.object({
         id: z.string(),
         group: z.string().describe('Group id or name; a new name creates the group'),
-        spec: z.record(z.string(), z.unknown()),
+        spec: z.record(z.string(), z.unknown()).describe(SPEC_HINT),
       }),
     },
     async ({ id, group, spec }) =>

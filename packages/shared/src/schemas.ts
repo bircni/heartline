@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseDuration } from './duration.ts';
+import { formatDuration, parseDuration } from './duration.ts';
 import { findProvider } from './providers.ts';
 
 export const duration = z.union([z.string(), z.number().int().nonnegative()]).transform((value, ctx) => {
@@ -234,7 +234,11 @@ export const providerMonitorSchema = z.object({
     .optional(),
 });
 
-export const monitorSpecSchema = z
+/**
+ * Monitor specs as saved. MonitorService reads stored specs with this, so a rule added to
+ * monitorSpecSchema later never hides a monitor that was saved before it.
+ */
+export const storedMonitorSpecSchema = z
   .discriminatedUnion('type', [
     httpMonitorSchema,
     tcpMonitorSchema,
@@ -287,6 +291,32 @@ export const monitorSpecSchema = z
       });
     }
   });
+const MIN_INTERVAL_MS = 1000;
+const MIN_TIMEOUT_MS = 100;
+// Node's timers cannot wait longer than about 24.8 days; a longer timeout ends every check at once.
+const MAX_TIMEOUT_MS = 24 * 86_400_000;
+
+/** A monitor spec as written in status.yaml, the API or MCP. */
+export const monitorSpecSchema = storedMonitorSpecSchema.superRefine((m, ctx) => {
+  if (m.interval < MIN_INTERVAL_MS)
+    ctx.addIssue({
+      code: 'custom',
+      message: `must be at least ${formatDuration(MIN_INTERVAL_MS)} (a number without a unit is milliseconds)`,
+      path: ['interval'],
+    });
+  if (m.timeout < MIN_TIMEOUT_MS)
+    ctx.addIssue({
+      code: 'custom',
+      message: `must be at least ${formatDuration(MIN_TIMEOUT_MS)} (a number without a unit is milliseconds)`,
+      path: ['timeout'],
+    });
+  if (m.timeout > MAX_TIMEOUT_MS)
+    ctx.addIssue({
+      code: 'custom',
+      message: `must be at most ${formatDuration(MAX_TIMEOUT_MS)}`,
+      path: ['timeout'],
+    });
+});
 export type MonitorSpec = z.output<typeof monitorSpecSchema>;
 export type MonitorSpecInput = z.input<typeof monitorSpecSchema>;
 export type MonitorKind = MonitorSpec['type'];

@@ -1,4 +1,4 @@
-import { type MonitorSpec, monitorSpecSchema } from '@heartline/shared';
+import { type MonitorSpec, storedMonitorSpecSchema } from '@heartline/shared';
 import type { Kysely, Transaction } from 'kysely';
 import type { Plugin } from '../checks/plugins.ts';
 import type { AppConfig } from '../config/schema.ts';
@@ -176,7 +176,7 @@ export class MonitorService {
       .execute();
     const next: LoadedMonitor[] = [];
     for (const r of rows) {
-      const parsed = monitorSpecSchema.safeParse(JSON.parse(r.spec));
+      const parsed = storedMonitorSpecSchema.safeParse(JSON.parse(r.spec));
       if (!parsed.success) {
         log.error('stored monitor spec is invalid, skipping', { id: r.id });
         continue;

@@ -11,9 +11,14 @@ import { dayKey } from '@heartline/shared';
 
 const LOCK_KEY = 7_271_337;
 
+/** The longest delay a Node timer can wait; a longer one fires after 1 ms. */
+const MAX_DELAY_MS = 2 ** 31 - 1;
+
 /** How often a monitor runs: its interval, but push monitors are watched at least every minute. */
-function periodOf(m: LoadedMonitor): number {
-  return m.spec.type === 'push' ? Math.min(m.spec.interval, 60_000) : m.spec.interval;
+export function periodOf(m: LoadedMonitor): number {
+  const period = m.spec.type === 'push' ? Math.min(m.spec.interval, 60_000) : m.spec.interval;
+  // Monitors saved before intervals had a minimum may run every few milliseconds, or in a busy loop.
+  return Math.min(Math.max(period, 1000), MAX_DELAY_MS);
 }
 
 /**

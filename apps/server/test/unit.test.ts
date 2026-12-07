@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { formatDuration, monitorSpecSchema, parseDuration } from '@heartline/shared';
+import { formatDuration, monitorSpecSchema, parseDuration, storedMonitorSpecSchema } from '@heartline/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { effectiveScope, roleFromGroups } from '../src/auth/roles.ts';
@@ -10,6 +10,8 @@ import { interpretPluginOutput } from '../src/checks/plugins.ts';
 import { ConfigError, interpolateEnv, parseConfig } from '../src/config/load.ts';
 import { configSchema, oidcProviderSchema } from '../src/config/schema.ts';
 import { render, teamsPayload } from '../src/notify/index.ts';
+import { periodOf } from '../src/scheduler/scheduler.ts';
+import type { LoadedMonitor } from '../src/services/monitors.ts';
 import { occurrence } from '../src/services/maintenance.ts';
 import { dayState, uptimeOf } from '../src/services/queries.ts';
 import { nextState, p95 } from '../src/status/engine.ts';
@@ -182,6 +184,35 @@ groups:
       (option) => !new RegExp(`\\b${option.split('.').at(-1)}\\b`).test(docs),
     );
     expect(missing).toEqual([]);
+  });
+});
+
+describe('monitor specs', () => {
+  const tcp = { id: 't', name: 'T', type: 'tcp', host: 'db.example', port: 5432 };
+  const issues = (spec: object) =>
+    monitorSpecSchema
+      .safeParse({ ...tcp, ...spec })
+      .error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  const period = (spec: object) =>
+    periodOf({ spec: storedMonitorSpecSchema.parse({ ...tcp, ...spec }) } as LoadedMonitor);
+
+  it('keep intervals and timeouts within what the scheduler can run', () => {
+    expect(issues({ interval: 60 })).toEqual([
+      'interval: must be at least 1s (a number without a unit is milliseconds)',
+    ]);
+    expect(issues({ interval: '0s', timeout: 0 })).toHaveLength(2);
+    expect(issues({ timeout: '30d' })).toEqual(['timeout: must be at most 24d']);
+    expect(issues({ interval: '1s', timeout: '100ms' })).toBeUndefined();
+    expect(issues({ type: 'push', interval: '0s' })).toHaveLength(1);
+    // Saved monitors are read without these rules, so none disappears after an upgrade.
+    expect(storedMonitorSpecSchema.safeParse({ ...tcp, interval: 60, timeout: 0 }).success).toBe(true);
+  });
+
+  it('are scheduled no faster than every second and no slower than a timer can wait', () => {
+    expect(period({ interval: '30s' })).toBe(30_000);
+    expect(period({ interval: 0 })).toBe(1000);
+    expect(period({ interval: '30d' })).toBe(2 ** 31 - 1);
+    expect(period({ type: 'push', interval: '1d' })).toBe(60_000);
   });
 });
 
