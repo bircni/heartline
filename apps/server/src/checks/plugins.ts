@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import { cleanVersion } from '../software/version.ts';
 import { log } from '../util/log.ts';
+import { scrubUrls } from '../util/secrets.ts';
 import { type CheckOutcome, down, errorMessage } from './types.ts';
 
 const manifestSchema = z.object({
@@ -133,22 +134,23 @@ export function interpretPluginOutput(
   let message: string | null = null;
   let version: string | undefined;
   const lastLine = stdout.trim().split('\n').at(-1) ?? '';
+  // Plugins report errors of their own, and fetch's repeat a URL with its credentials.
   if (lastLine.startsWith('{')) {
     try {
       const parsed = resultSchema.parse(JSON.parse(lastLine));
       if (parsed.status) status = parsed.status;
       if (parsed.latency_ms !== undefined) latency = Math.round(parsed.latency_ms);
-      if (parsed.message) message = parsed.message;
+      if (parsed.message) message = scrubUrls(parsed.message);
       if (parsed.version) version = cleanVersion(parsed.version) || undefined;
     } catch {
       message = 'plugin printed invalid JSON';
     }
   } else if (lastLine) {
-    message = lastLine.slice(0, 500);
+    message = scrubUrls(lastLine).slice(0, 500);
   }
   if (!message && status !== 'up') {
     message =
-      stderr.trim().split('\n').at(-1)?.slice(0, 500) ||
+      scrubUrls(stderr.trim().split('\n').at(-1) ?? '').slice(0, 500) ||
       (code === null ? 'plugin was killed' : `exit code ${code}`);
   }
   return version === undefined

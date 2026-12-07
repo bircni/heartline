@@ -1,4 +1,5 @@
 import type { CheckStatus, MonitorSpec } from '@heartline/shared';
+import { scrubUrls } from '../util/secrets.ts';
 
 export interface CheckOutcome {
   status: CheckStatus;
@@ -42,6 +43,11 @@ export function withLatencyThreshold(outcome: CheckOutcome, degradedAfter: numbe
 }
 
 export function errorMessage(error: unknown): string {
+  // Some errors quote the URL they failed on (fetch refusing user info repeats it whole).
+  return scrubUrls(rawMessage(error));
+}
+
+function rawMessage(error: unknown): string {
   if (error instanceof Error) {
     if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'timed out';
     let cause = (error as Error & { cause?: unknown }).cause as

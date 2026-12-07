@@ -3,6 +3,7 @@ import { formatDuration } from '@heartline/shared';
 import type { CheckOutcome } from '../checks/types.ts';
 import type { Db } from '../db/index.ts';
 import { randomToken, sha256 } from '../util/ids.ts';
+import { scrubUrls } from '../util/secrets.ts';
 import type { LoadedMonitor, MonitorService } from './monitors.ts';
 import { ValidationError } from './monitors.ts';
 
@@ -66,7 +67,7 @@ export function parsePush(query: Record<string, string>, body: unknown): CheckOu
   return {
     status,
     latencyMs: latency !== null && Number.isFinite(latency) && latency >= 0 ? Math.round(latency) : null,
-    message: message ? message.slice(0, 500) : null,
+    message: message ? scrubUrls(message).slice(0, 500) : null,
     ...(version ? { version: version.slice(0, 100) } : {}),
   };
 }

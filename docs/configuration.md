@@ -136,8 +136,9 @@ Pushes take `status` or `state` (up, ok, resolved, degraded, warning, down, firi
 maintenance; default up), `msg` or `message`, `latencyMs` and `version`, as query parameters, a form or
 JSON. A body starting with `{` is read as JSON whatever its content type, so `curl -d '{"status":"down"}'`
 works; if it is not valid JSON, it is refused with `400` rather than recorded as up. Any other body that
-is not a form counts as a plain heartbeat. The URL is the credential, so it works on private status pages
-too. Pushes are limited per address (`rateLimit.push`, default 120 per minute).
+is not a form counts as a plain heartbeat. URLs in the message are shown without user info, query string
+and fragment. The URL is the credential, so it works on private status pages too. Pushes are limited per
+address (`rateLimit.push`, default 120 per minute).
 
 ## Incident templates
 

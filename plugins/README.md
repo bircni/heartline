@@ -52,7 +52,8 @@ user info and query string.
 { "status": "degraded", "latency_ms": 120, "message": "newest backup is 20 h old", "version": "16.2" }
 ```
 
-`status` in JSON overrides the exit code. Without JSON, the last stdout line becomes the message.
+`status` in JSON overrides the exit code. Without JSON, the last stdout line becomes the message. URLs
+in the message are shown without user info and query string, like the target.
 `version` is optional: when the monitor has a `software` block, it feeds the software inventory
 (release and vulnerability lookups), so a plugin that talks to Postgres, Redis or a CLI can report the
 running version even though there is no HTTP endpoint to probe.

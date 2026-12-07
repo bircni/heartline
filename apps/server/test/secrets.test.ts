@@ -1,6 +1,8 @@
 import type { AdminMonitor, MonitorSpec, ServiceDetail } from '@heartline/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { interpretPluginOutput } from '../src/checks/plugins.ts';
 import { SECRET_MASK } from '../src/services/monitors.ts';
+import { parsePush } from '../src/services/push.ts';
 import { ADMIN, type Harness, harness } from './helpers.ts';
 
 /** Every credential the config below carries; none of them may reach a visitor or viewer. */
@@ -75,10 +77,43 @@ describe('monitor secrets', () => {
     for (const s of SECRETS) expect(JSON.stringify([web, queue, feed])).not.toContain(s);
   });
 
-  it('shows raw check messages to signed-in users only', async () => {
+  it('keeps URL credentials out of check messages', async () => {
     // fetch refuses URLs with user info, and its error repeats the whole URL.
     const outcome = await h.runtime.scheduler.runNow(h.runtime.monitors.require('web'));
-    expect(outcome?.message).toContain('hunter2');
+    expect(outcome?.message).toContain('includes credentials: http://127.0.0.1:1/health');
+    for (const s of SECRETS) expect(outcome?.message).not.toContain(s);
+
+    // Plugins and pushes report their own text, such as the same fetch error.
+    const error = 'fetch failed (https://ops:hunter2@api.internal/v1?apikey=QUERY-SECRET).';
+    const shown = 'fetch failed (https://api.internal/v1).';
+    expect(interpretPluginOutput(1, JSON.stringify({ status: 'down', message: error }), '', 5).message).toBe(
+      shown,
+    );
+    expect(interpretPluginOutput(1, '', error, 5).message).toBe(shown);
+    expect(parsePush({ status: 'down', msg: error }, null).message).toBe(shown);
+    // Quoted in backticks, or with a port `URL` refuses.
+    const quoted = 'GET `https://ops:hunter2@api.internal/v1?apikey=QUERY-SECRET` failed';
+    expect(parsePush({ status: 'down', msg: quoted }, null).message).toBe(
+      'GET `https://api.internal/v1` failed',
+    );
+    const badPort = 'bad port in http://ops:hunter2@api.internal:99999/v1?apikey=QUERY-SECRET';
+    expect(parsePush({ status: 'down', msg: badPort }, null).message).toBe(
+      'bad port in http://api.internal:99999/v1',
+    );
+  });
+
+  it('reads long check output in linear time', () => {
+    // Plugins and push senders choose the text; a long run of letters and digits must not stall the server.
+    const long = '0123456789abcdef'.repeat(6_250);
+    const start = performance.now();
+    expect(parsePush({ status: 'down', msg: long }, null).message).toBe(long.slice(0, 500));
+    expect(interpretPluginOutput(1, long, '', 5).message).toBe(long.slice(0, 500));
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it('shows raw check messages to signed-in users only', async () => {
+    const outcome = await h.runtime.scheduler.runNow(h.runtime.monitors.require('web'));
+    expect(outcome?.message).toBeTruthy();
     const anonymous = (await (await h.request('/api/v1/services/web')).json()) as ServiceDetail;
     expect(anonymous.checks.map((c) => [c.status, c.message])).toEqual([['down', null]]);
     const cookie = await h.login();

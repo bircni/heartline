@@ -30,6 +30,19 @@ export function displayUrl(value: string): string {
 }
 
 /**
+ * Text with every URL in it shown like `displayUrl`, for error messages that quote one. Punctuation after a
+ * URL (`(see https://…).`) stays text.
+ */
+export function scrubUrls(text: string): string {
+  // A scheme starts at the first letter of its run (`1http://` too). Trying only that run's start keeps this
+  // linear: the text comes from plugins and push senders, and may be one long run of letters and digits.
+  return text.replace(
+    /(?<![a-z\d+.-])([\d+.-]*)([a-z][a-z\d+.-]*:\/\/[^\s"'<>`]*[^\s"'<>`.,;:)\]}])/gi,
+    (_, before: string, url: string) => before + displayUrl(url),
+  );
+}
+
+/**
  * Replaces the password (or a user name standing alone, as tokens do) and the values of secret query
  * parameters in a URL with `mask`. Other text is kept.
  */
