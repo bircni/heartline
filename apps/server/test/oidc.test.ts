@@ -118,6 +118,42 @@ describe('OIDC roles', () => {
     expect(audit[0]).toMatchObject({ action: 'user.role', actor: { name: 'IdP' } });
   });
 
+  it('cannot be changed in the UI', async () => {
+    idp = await stubIdp();
+    h = await harness(oidcConfig(idp));
+    idp.profile = { sub: 'u1', email: 'ops@idp.test', email_verified: true, name: 'Ops', groups: ['ops'] };
+    await oidcSignIn(h);
+    const admin = await h.login();
+    const users = await (await h.request('/api/v1/admin/users', { cookie: admin })).json();
+    const ops = users.find((u: { email: string }) => u.email === 'ops@idp.test');
+    expect(ops.managed).toBe('oidc');
+    const patch = await h.request(`/api/v1/admin/users/${ops.id}`, {
+      method: 'PATCH',
+      cookie: admin,
+      json: { role: 'viewer' },
+    });
+    expect(patch.status).toBe(409);
+    expect((await patch.json()).error).toMatch(/groups/);
+    // Deleting still works: it signs them out, and their groups decide whether they come back.
+    expect(
+      (await h.request(`/api/v1/admin/users/${ops.id}`, { method: 'DELETE', cookie: admin })).status,
+    ).toBe(204);
+  });
+
+  it('leave users from status.yaml alone: the file decides their role', async () => {
+    idp = await stubIdp();
+    h = await harness(oidcConfig(idp));
+    idp.profile = { sub: 'u1', email: 'ops@idp.test', email_verified: true, name: 'Ops', groups: ['ops'] };
+    await oidcSignIn(h);
+    // Signed in with single sign-on first, then added to the file.
+    const viewer = '    - { email: ops@idp.test, name: Ops, password: ops-password-1234, role: viewer }\n';
+    const config = oidcConfig(idp).replace('  oidc:', `${viewer}  oidc:`);
+    await h.runtime.applyConfig(parseConfig(config, {}));
+    expect(await roleOf('ops@idp.test')).toBe('viewer');
+    const { cookie } = await oidcSignIn(h);
+    expect(await (await h.request('/api/v1/me', { cookie })).json()).toMatchObject({ role: 'viewer' });
+  });
+
   it('leaves the user that has the claimed e-mail alone', async () => {
     idp = await stubIdp();
     h = await harness(oidcConfig(idp));

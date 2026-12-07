@@ -413,6 +413,11 @@ export interface UserDto {
   image: string | null;
   role: Role;
   providers: string[];
+  /**
+   * Where the role comes from when not from this page: `config` (auth.users in status.yaml, which also
+   * decides whether the user exists) or `oidc` (single sign-on groups, applied at every sign-in).
+   */
+  managed: 'config' | 'oidc' | null;
   createdAt: number;
 }
 

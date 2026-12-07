@@ -242,7 +242,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
     await push.syncConfigTokens();
     await groups.prune(next);
     await templates.reconcile(next);
-    await seedUsers(auth, next, db);
+    await seedUsers(auth, next, db, audit);
   };
   // One apply at a time, so a slow one cannot be overtaken by the next and finish last.
   let applying: Promise<void> = Promise.resolve();

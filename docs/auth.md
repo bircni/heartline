@@ -4,7 +4,14 @@
 
 Roles: **viewer** (read), **editor** (incidents, postmortems, maintenance, templates, run and pause checks),
 **admin** (monitors, groups, push URLs, users, subscribers, the audit log, deleting incidents, notifier and plugin
-tests). Seeded users (`auth.users`) follow the config on every start.
+tests).
+
+Users in `auth.users` follow the file on every start and reload: their role and password come from it, a
+new password signs them out, and removing one from the file deletes the user with their sessions, API
+tokens and MCP connections. When that would leave no admin, as when `users` slipped out of `auth`, the
+removed users are kept instead and managed under _Users_ from then on; the log and the audit log say so.
+Under _Users_ they are read-only, like monitors from the file. The role of single sign-on users follows
+their groups, so it cannot be changed there either; for a user that is also in `auth.users`, the file wins.
 
 ```yaml
 auth:
@@ -32,7 +39,8 @@ heartline only reads who signed in; it does not keep the provider's access or re
 Single sign-on never takes over an existing user. When a user with the same e-mail address already exists
 (from `auth.users` or added under _Users_) and has not signed in with that provider before, the sign-in is
 refused, whatever the provider says about the address. Users linked earlier keep working. To move such a
-user to single sign-on, delete it, and its `auth.users` entry, first.
+user to single sign-on, delete it first: remove it from `auth.users`, which deletes it, or delete it under
+_Users_ if it was added there. The last admin is kept either way, so add a second admin before moving it.
 
 ## Revoking access
 

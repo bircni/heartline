@@ -466,6 +466,10 @@ const schemas: Record<string, Schema> = {
     image: nullable(str()),
     role: en(ROLES),
     providers: arr(str()),
+    managed: {
+      ...nullable(en(['config', 'oidc'])),
+      description: 'config: from auth.users in status.yaml; oidc: the role follows single sign-on groups',
+    },
     createdAt: ts(),
   }),
   AuditEntry: obj({
@@ -1219,14 +1223,18 @@ const paths: Record<string, Record<string, Op>> = {
       tags: ['Users'],
       parameters: [pathId('id', 'User id')],
       requestBody: body(ref('UserUpdate')),
-      responses: { 200: json(ref('User')), 404: E404 },
+      responses: {
+        200: json(ref('User')),
+        404: E404,
+        409: { description: 'The user is managed in status.yaml or by single sign-on groups' },
+      },
     },
     delete: {
       ...scope('admin'),
       summary: 'Delete a user',
       tags: ['Users'],
       parameters: [pathId('id', 'User id')],
-      responses: { 204: E204 },
+      responses: { 204: E204, 409: { description: 'The user is managed in status.yaml' } },
     },
   },
   '/api/v1/admin/users/{id}/sign-out': {

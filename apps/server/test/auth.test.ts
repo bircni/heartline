@@ -253,3 +253,124 @@ describe('signing a user out everywhere', () => {
     ).toBe(404);
   });
 });
+
+const ED = { email: 'ed@test.local', password: 'editor-password-123' };
+const seeded = (password = ED.password) =>
+  `${BASE_CONFIG}    - { email: ${ED.email}, name: Ed, password: ${password}, role: editor }\n`;
+const users = async (cookie: string) => (await h?.request('/api/v1/admin/users', { cookie }))?.json();
+
+describe('users from status.yaml', () => {
+  it('lose all access when removed from the file', async () => {
+    h = await harness(seeded());
+    const admin = await h.login();
+    const session = await h.login(ED.email, ED.password);
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie: session,
+        json: { name: 'ci', scopes: ['write'], expiresInDays: null },
+      })
+    ).json();
+    expect((await users(admin)).find((u: { email: string }) => u.email === ED.email)).toMatchObject({
+      managed: 'config',
+    });
+
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
+    expect((await h.request('/api/v1/me', { cookie: session })).status).toBe(204);
+    expect((await h.request('/api/v1/admin/monitors', { token })).status).toBe(401);
+    await expect(h.login(ED.email, ED.password)).rejects.toThrow(/401/);
+    expect((await users(admin)).map((u: { email: string }) => u.email)).toEqual([ADMIN.email]);
+    const audit = await (await h.request('/api/v1/admin/audit?entityType=user', { cookie: admin })).json();
+    expect(audit[0]).toMatchObject({ action: 'user.delete', actor: { via: 'system' } });
+  });
+
+  it('stay when removing them would leave no admin', async () => {
+    h = await harness(seeded());
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie: await h.login(),
+        json: { name: 'ci', scopes: ['admin'], expiresInDays: null },
+      })
+    ).json();
+    // `users:` slipped out of `auth:`, so the file lists nobody.
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG.replace('auth:\n  users:', 'users:'), {}));
+    const admin = await h.login();
+    expect((await h.request('/api/v1/admin/monitors', { token })).status).toBe(200);
+    // Both stay, managed under Users from now on.
+    expect(
+      (await users(admin)).map((u: { email: string; managed: string | null }) => [u.email, u.managed]),
+    ).toEqual([
+      [ADMIN.email, null],
+      [ED.email, null],
+    ]);
+    const audit = await (await h.request('/api/v1/admin/audit?entityType=user', { cookie: admin })).json();
+    expect(audit[0]).toMatchObject({ action: 'user.update', actor: { via: 'system' } });
+    expect(audit[0].summary).toMatch(/no admin/);
+
+    // Listed again, they follow the file again.
+    await h.runtime.applyConfig(parseConfig(seeded(), {}));
+    expect((await users(admin)).map((u: { managed: string | null }) => u.managed)).toEqual([
+      'config',
+      'config',
+    ]);
+    // With another admin left, removing them deletes them.
+    await h.request('/api/v1/admin/users', {
+      method: 'POST',
+      cookie: admin,
+      json: { email: 'ui@test.local', name: 'UI', password: 'ui-password-1234', role: 'admin' },
+    });
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG.replace('auth:\n  users:', 'users:'), {}));
+    const ui = await h.login('ui@test.local', 'ui-password-1234');
+    expect((await users(ui)).map((u: { email: string }) => u.email)).toEqual(['ui@test.local']);
+  });
+
+  it('are signed out when their password changes in the file', async () => {
+    h = await harness(seeded());
+    const session = await h.login(ED.email, ED.password);
+    await h.runtime.applyConfig(parseConfig(seeded('a-new-editor-password'), {}));
+    expect((await h.request('/api/v1/me', { cookie: session })).status).toBe(204);
+    expect(
+      (await h.request('/api/v1/me', { cookie: await h.login(ED.email, 'a-new-editor-password') })).status,
+    ).toBe(200);
+  });
+
+  it('cannot be changed or deleted in the UI', async () => {
+    h = await harness(seeded());
+    const admin = await h.login();
+    const ed = (await users(admin)).find((u: { email: string }) => u.email === ED.email);
+    const patch = await h.request(`/api/v1/admin/users/${ed.id}`, {
+      method: 'PATCH',
+      cookie: admin,
+      json: { role: 'viewer' },
+    });
+    expect(patch.status).toBe(409);
+    expect((await patch.json()).error).toMatch(/status\.yaml/);
+    expect(
+      (await h.request(`/api/v1/admin/users/${ed.id}`, { method: 'DELETE', cookie: admin })).status,
+    ).toBe(409);
+
+    // Users added in the UI stay editable, and config reloads leave them alone.
+    const added = await (
+      await h.request('/api/v1/admin/users', {
+        method: 'POST',
+        cookie: admin,
+        json: { email: 'ui@test.local', name: 'UI', password: 'ui-password-1234', role: 'viewer' },
+      })
+    ).json();
+    expect(added.managed).toBeNull();
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
+    expect(
+      (
+        await h.request(`/api/v1/admin/users/${added.id}`, {
+          method: 'PATCH',
+          cookie: admin,
+          json: { role: 'editor' },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await h.request(`/api/v1/admin/users/${added.id}`, { method: 'DELETE', cookie: admin })).status,
+    ).toBe(204);
+  });
+});

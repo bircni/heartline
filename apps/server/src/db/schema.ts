@@ -171,6 +171,8 @@ export interface UserTable {
   emailVerified: ColumnType<boolean | number, boolean | number, boolean | number>;
   image: string | null;
   role: string | null;
+  /** `config` for users from auth.users in status.yaml. */
+  source: string | null;
   createdAt: ColumnType<Date | string | number, Date | string | number, never>;
   updatedAt: ColumnType<Date | string | number, Date | string | number, Date | string | number>;
 }

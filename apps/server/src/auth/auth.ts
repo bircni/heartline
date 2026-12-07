@@ -10,7 +10,7 @@ import { type Jwk, genericOAuth, jwt } from 'better-auth/plugins';
 import type { AppConfig } from '../config/schema.ts';
 import type { Db } from '../db/index.ts';
 import { type Env, basePathOf } from '../env.ts';
-import type { AuditService } from '../services/audit.ts';
+import { type AuditService, SYSTEM } from '../services/audit.ts';
 import { log } from '../util/log.ts';
 import { OAUTH_SCOPES, isRole, roleFromGroups } from './roles.ts';
 
@@ -64,10 +64,11 @@ export function authOptions(
     if (!role) return;
     const user = await db.kysely
       .selectFrom('user')
-      .select(['name', 'role'])
+      .select(['name', 'role', 'source'])
       .where('id', '=', account.userId)
       .executeTakeFirst();
-    if (!user || user.role === role) return;
+    // status.yaml decides the role of the users it lists.
+    if (!user || user.source === 'config' || user.role === role) return;
     await db.kysely.updateTable('user').set({ role }).where('id', '=', account.userId).execute();
     const provider =
       liveConfig().auth.oidc.find((p) => p.id === account.providerId)?.name ?? account.providerId;
@@ -132,6 +133,8 @@ export function authOptions(
     user: {
       additionalFields: {
         role: { type: 'string', required: false, defaultValue: 'viewer', input: false },
+        /** `config` for users from auth.users in status.yaml; they follow the file. */
+        source: { type: 'string', required: false, input: false },
       },
     },
     session: { expiresIn: 60 * 60 * 24 * 14, updateAge: 60 * 60 * 24 },
@@ -330,19 +333,62 @@ export async function forgetIdpTokens(db: Db): Promise<void> {
     .execute();
 }
 
-/** Creates or updates the users listed in status.yaml (role and password follow the config). */
-export async function seedUsers(auth: Auth, config: AppConfig, db: Db): Promise<void> {
+/** Deletes a user with their sessions, API tokens and (through foreign keys) MCP grants. */
+export async function removeUser(auth: Auth, db: Db, id: string): Promise<void> {
   const ctx = await auth.$context;
+  await ctx.internalAdapter.deleteUserSessions(id);
+  await db.kysely.deleteFrom('api_tokens').where('user_id', '=', id).execute();
+  await ctx.internalAdapter.deleteUser(id);
+}
+
+/**
+ * Creates or updates the users listed in status.yaml: role and password follow the config, and a new
+ * password ends their sessions. Users that were listed and no longer are, are deleted, unless no admin
+ * would be left.
+ */
+export async function seedUsers(auth: Auth, config: AppConfig, db: Db, audit?: AuditService): Promise<void> {
+  const ctx = await auth.$context;
+  const listed = new Set(config.auth.users.map((u) => u.email.toLowerCase()));
+  const users = await db.kysely
+    .selectFrom('user')
+    .select(['id', 'name', 'email', 'role', 'source'])
+    .execute();
+  const gone = users.filter((u) => u.source === 'config' && !listed.has(u.email));
+  const adminLeft =
+    config.auth.users.some((u) => u.role === 'admin') ||
+    users.some((u) => u.role === 'admin' && u.source !== 'config' && !listed.has(u.email));
+  for (const u of gone) {
+    if (!adminLeft) {
+      // More likely a mistake in the file (such as `users` outside `auth`) than a plan to lock everyone out.
+      await db.kysely.updateTable('user').set({ source: null }).where('id', '=', u.id).execute();
+      log.warn('kept a user removed from status.yaml, as no admin would be left', { email: u.email });
+      await audit?.record(SYSTEM, {
+        action: 'user.update',
+        entityType: 'user',
+        entityId: u.id,
+        summary: `Kept user ${u.name} <${u.email}>, removed from status.yaml: no admin would be left`,
+      });
+      continue;
+    }
+    await removeUser(auth, db, u.id);
+    log.info('deleted user removed from status.yaml', { email: u.email });
+    await audit?.record(SYSTEM, {
+      action: 'user.delete',
+      entityType: 'user',
+      entityId: u.id,
+      summary: `Deleted user ${u.name} <${u.email}>: removed from status.yaml`,
+    });
+  }
   for (const u of config.auth.users) {
     const email = u.email.toLowerCase();
     const existing = await db.kysely
       .selectFrom('user')
-      .select(['id', 'role'])
+      .select(['id', 'role', 'source'])
       .where('email', '=', email)
       .executeTakeFirst();
     if (!existing) {
       const user = await ctx.internalAdapter.createUser(
-        { email, name: u.name, emailVerified: true, role: u.role },
+        { email, name: u.name, emailVerified: true, role: u.role, source: 'config' },
         { method: 'admin' },
       );
       await ctx.internalAdapter.linkAccount({
@@ -354,8 +400,12 @@ export async function seedUsers(auth: Auth, config: AppConfig, db: Db): Promise<
       log.info('seeded user from status.yaml', { email, role: u.role });
       continue;
     }
-    if (existing.role !== u.role)
-      await db.kysely.updateTable('user').set({ role: u.role }).where('id', '=', existing.id).execute();
+    if (existing.role !== u.role || existing.source !== 'config')
+      await db.kysely
+        .updateTable('user')
+        .set({ role: u.role, source: 'config' })
+        .where('id', '=', existing.id)
+        .execute();
     const accounts = await ctx.internalAdapter.findAccounts(existing.id);
     const credential = accounts.find((a) => a.providerId === 'credential');
     if (!credential) {
@@ -370,6 +420,8 @@ export async function seedUsers(auth: Auth, config: AppConfig, db: Db): Promise<
       !(await ctx.password.verify({ hash: credential.password, password: u.password }))
     ) {
       await ctx.internalAdapter.updatePassword(existing.id, await ctx.password.hash(u.password));
+      // Like a password change: whoever signed in with the old one is signed out.
+      await ctx.internalAdapter.deleteUserSessions(existing.id);
       log.info('updated seeded user password from status.yaml', { email });
     }
   }

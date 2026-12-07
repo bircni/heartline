@@ -20,6 +20,13 @@ import {
 import { api, useBootstrap, useMe, useUsers } from '../../lib/api.ts';
 import { dateTime } from '../../lib/format.ts';
 
+/** Why a user's role cannot be changed here, or null when it can. */
+export function managedNote(u: Pick<UserDto, 'managed'>): string | null {
+  if (u.managed === 'config') return 'Managed in status.yaml';
+  if (u.managed === 'oidc') return 'Follows their single sign-on groups';
+  return null;
+}
+
 export function UsersPage() {
   const users = useUsers();
   const me = useMe();
@@ -72,7 +79,7 @@ export function UsersPage() {
     <>
       <PageHeader
         title="Users"
-        subtitle="Single sign-on users get their role from group membership on every sign-in. Seeded users follow status.yaml."
+        subtitle="Single sign-on users get their role from group membership on every sign-in. Users from status.yaml follow the file and are changed there."
       />
       <div className="flex flex-wrap items-start gap-3">
         <Section className="min-w-0 flex-[999_1_420px]">
@@ -95,6 +102,7 @@ export function UsersPage() {
                   {u.providers.map((p) => (p === 'credential' ? 'local' : p)).join(', ') ||
                     'no sign-in method'}{' '}
                   · since {dateTime(u.createdAt)}
+                  {managedNote(u) && <> · {managedNote(u)}</>}
                 </span>
               </span>
               <label className="sr-only" htmlFor={`role-${u.id}`}>
@@ -104,8 +112,20 @@ export function UsersPage() {
                 id={`role-${u.id}`}
                 className="field h-8 w-28"
                 value={u.role}
-                disabled={u.id === me.data?.id}
-                onChange={(e) => setRole.mutate({ id: u.id, role: e.target.value as Role })}
+                disabled={u.id === me.data?.id || u.managed !== null}
+                title={managedNote(u) ?? undefined}
+                onChange={async (e) => {
+                  const role = e.target.value as Role;
+                  if (
+                    await confirm({
+                      title: `Make ${u.name} ${role === 'viewer' ? 'a' : 'an'} ${role}?`,
+                      message:
+                        'It applies from their next request on, also to their API tokens and MCP connections.',
+                      confirm: 'Change role',
+                    })
+                  )
+                    setRole.mutate({ id: u.id, role });
+                }}
               >
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
@@ -135,7 +155,7 @@ export function UsersPage() {
                   <Icon name="logout" size={16} />
                 </button>
               )}
-              {u.id !== me.data?.id && (
+              {u.id !== me.data?.id && u.managed !== 'config' && (
                 <button
                   type="button"
                   className="btn-danger h-8 px-3"

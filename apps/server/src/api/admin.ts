@@ -16,7 +16,7 @@ import {
 } from '@heartline/shared';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
-import { revokeAccess } from '../auth/auth.ts';
+import { removeUser, revokeAccess } from '../auth/auth.ts';
 import { type Vars, principalOf, requireScope } from '../auth/principal.ts';
 import { isRole, maxScopeFor, roleAtLeast, scopeAtLeast } from '../auth/roles.ts';
 import { describeTarget, runCheck } from '../checks/index.ts';
@@ -514,19 +514,24 @@ export function adminRoutes(app: AppContext) {
     const db = app.db.kysely;
     const users = await db
       .selectFrom('user')
-      .select(['id', 'name', 'email', 'image', 'role', 'createdAt'])
+      .select(['id', 'name', 'email', 'image', 'role', 'source', 'createdAt'])
       .orderBy('createdAt')
       .execute();
     const accounts = await db.selectFrom('account').select(['userId', 'providerId']).execute();
-    return users.map((u) => ({
-      id: u.id,
-      name: u.name,
-      email: u.email,
-      image: u.image ?? null,
-      role: isRole(u.role) ? u.role : 'viewer',
-      providers: accounts.filter((a) => a.userId === u.id).map((a) => a.providerId),
-      createdAt: new Date(u.createdAt as string | number | Date).getTime(),
-    }));
+    const sso = new Set(app.config().auth.oidc.map((p) => p.id));
+    return users.map((u) => {
+      const providers = accounts.filter((a) => a.userId === u.id).map((a) => a.providerId);
+      return {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        image: u.image ?? null,
+        role: isRole(u.role) ? u.role : 'viewer',
+        providers,
+        managed: u.source === 'config' ? 'config' : providers.some((p) => sso.has(p)) ? 'oidc' : null,
+        createdAt: new Date(u.createdAt as string | number | Date).getTime(),
+      };
+    });
   };
   r.get('/users', admin, async (c) => c.json(await listUsers()));
   r.post('/users', admin, async (c) => {
@@ -567,12 +572,20 @@ export function adminRoutes(app: AppContext) {
     const id = c.req.param('id');
     if (id === p.userId && !roleAtLeast(role, 'admin'))
       throw new BadRequestError('you cannot remove your own admin role');
-    const res = await app.db.kysely
+    const target = (await listUsers()).find((u) => u.id === id);
+    if (!target) throw new NotFoundError('user not found');
+    // Both would silently undo the change at the next reload or sign-in.
+    if (target.managed === 'config')
+      throw new ConflictError('this user is managed in status.yaml; change the role there');
+    if (target.managed === 'oidc')
+      throw new ConflictError(
+        'the role of a single sign-on user follows their groups; change the roles mapping in status.yaml',
+      );
+    await app.db.kysely
       .updateTable('user')
       .set({ role: roleSchema.parse(role) })
       .where('id', '=', id)
-      .executeTakeFirst();
-    if (!Number(res.numUpdatedRows)) throw new NotFoundError('user not found');
+      .execute();
     const user = (await listUsers()).find((u) => u.id === id);
     await audit(c, {
       action: 'user.role',
@@ -601,10 +614,9 @@ export function adminRoutes(app: AppContext) {
     const id = c.req.param('id');
     if (id === p.userId) throw new BadRequestError('you cannot delete yourself');
     const victim = (await listUsers()).find((u) => u.id === id);
-    const ctx = await app.auth.$context;
-    await ctx.internalAdapter.deleteUserSessions(id);
-    await app.db.kysely.deleteFrom('api_tokens').where('user_id', '=', id).execute();
-    await ctx.internalAdapter.deleteUser(id);
+    if (victim?.managed === 'config')
+      throw new ConflictError('this user is managed in status.yaml; remove it there');
+    await removeUser(app.auth, app.db, id);
     await audit(c, {
       action: 'user.delete',
       entityType: 'user',
