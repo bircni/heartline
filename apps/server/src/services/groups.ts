@@ -79,6 +79,28 @@ export class GroupService {
   /** Makes groups from status.yaml match the file. Call `prune` once the monitors are reconciled too. */
   async reconcile(config: AppConfig, now = Date.now()): Promise<void> {
     await this.#db.kysely.transaction().execute(async (trx) => {
+      // A group whose id changed (e.g. given its own `id` because two names give the same one) keeps the
+      // UI-created monitors of the group that had its name; collected first, since two groups can swap ids.
+      // A group with its own `id` keeps that identity when renamed, so its monitors stay with it.
+      const moves: { ids: string[]; to: string }[] = [];
+      const rows = await trx
+        .selectFrom('monitor_groups')
+        .select(['id', 'name'])
+        .where('source', '=', 'config')
+        .execute();
+      for (const r of rows) {
+        const holder = config.groups.find((g) => configGroupId(g) === r.id);
+        if (holder && (holder.id || holder.name === r.name)) continue;
+        const named = config.groups.find((g) => g.name === r.name);
+        if (!named) continue;
+        const ui = await trx
+          .selectFrom('monitors')
+          .select('id')
+          .where('group_id', '=', r.id)
+          .where('source', '=', 'db')
+          .execute();
+        if (ui.length) moves.push({ ids: ui.map((m) => m.id), to: configGroupId(named) });
+      }
       for (const [i, g] of config.groups.entries()) {
         const row = {
           name: g.name,
@@ -95,6 +117,8 @@ export class GroupService {
           .onConflict((oc) => oc.column('id').doUpdateSet(row))
           .execute();
       }
+      for (const m of moves)
+        await trx.updateTable('monitors').set({ group_id: m.to }).where('id', 'in', m.ids).execute();
     });
     await this.reload();
   }

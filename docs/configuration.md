@@ -101,7 +101,10 @@ Groups from `status.yaml` come first, in file order, and are read-only in the UI
 groups under _Groups_ (or `POST /api/v1/admin/groups`), and a monitor created in the UI with a new group
 name creates that group. A collapsed group shows its worst status, uptime and a history summed over its
 services; each visitor's open or closed choice is remembered in their browser. A group removed from
-`status.yaml` that UI-created monitors still use stays, as a UI-managed group.
+`status.yaml` that UI-created monitors still use stays, as a UI-managed group. Two groups whose names give
+the same id (names without Latin letters all give `group`) need their own `id`; when a group gets a new id,
+UI-created monitors stay with the group of the same name. A group with its own `id` keeps its UI-created
+monitors when it is renamed.
 
 ## Push monitors
 

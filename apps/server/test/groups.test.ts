@@ -98,6 +98,68 @@ describe('groups migration', () => {
     expect(h.runtime.groups.list().map((g) => g.id)).toEqual(['core-services', 'extra-stuff']);
   });
 
+  it('keeps UI monitors with the group of their name when status.yaml gives groups their own ids', async () => {
+    const db = openDb('sqlite::memory:');
+    await migrateTo(db.kysely, '0004_audit_rate_limits');
+    const now = Date.now();
+    const row = (id: string, group: string, source: 'config' | 'db', position: number) => ({
+      id,
+      group_name: group,
+      name: id,
+      type: 'tcp',
+      spec: JSON.stringify({ id, name: id, type: 'tcp', host: '127.0.0.1', port: 1 }),
+      source,
+      position,
+      paused: 0,
+      created_at: now,
+      updated_at: now,
+    });
+    await (db.kysely as Kysely<any>)
+      .insertInto('monitors')
+      .values([
+        row('web', 'Сервисы', 'config', 0),
+        row('pg', 'Базы данных', 'config', 0),
+        row('ui-cache', 'Сервисы', 'db', 100_000),
+        row('ui-replica', 'Базы данных', 'db', 100_001),
+      ])
+      .execute();
+    // Both names give the id "group", so the migration makes "group" and "group-2", and status.yaml has to
+    // give one of them its own id; whichever it is, the UI monitors stay where they were.
+    const config = (servicesId: string, databasesId: string) =>
+      yaml(`
+  - name: Сервисы${servicesId}
+    monitors:
+      - { id: web, name: web, type: tcp, host: 127.0.0.1, port: 1 }
+  - name: Базы данных${databasesId}
+    monitors:
+      - { id: pg, name: pg, type: tcp, host: 127.0.0.1, port: 1 }
+`);
+    const placed = () =>
+      Object.fromEntries(
+        h!.runtime.monitors
+          .list()
+          .map((m) => [m.id, `${m.groupId} ${m.group}`])
+          .toSorted(),
+      );
+    h = await harness(config('', '\n    id: databases'), { db });
+    expect(placed()).toEqual({
+      pg: 'databases Базы данных',
+      'ui-cache': 'group Сервисы',
+      'ui-replica': 'databases Базы данных',
+      web: 'group Сервисы',
+    });
+    expect(h.runtime.groups.list().map((g) => g.id)).toEqual(['group', 'databases']);
+
+    await h.runtime.applyConfig(parseConfig(config('\n    id: services', ''), {}));
+    expect(placed()).toEqual({
+      pg: 'group Базы данных',
+      'ui-cache': 'services Сервисы',
+      'ui-replica': 'group Базы данных',
+      web: 'services Сервисы',
+    });
+    expect(h.runtime.groups.list().map((g) => g.id)).toEqual(['services', 'group']);
+  });
+
   it('turns group names into groups on Postgres', async () => {
     expect.hasAssertions();
     const pglite = new PGlite({ parsers: { [types.INT8]: (v: string) => Number(v) } });
@@ -176,6 +238,32 @@ describe('groups', () => {
     ]);
     expect(h.runtime.monitors.get('cdn')).toBeUndefined();
     expect(h.runtime.monitors.require('dns').group).toBe('Edge');
+  });
+
+  it('keep UI monitors with a group that has its own id when another group takes its old name', async () => {
+    h = await harness(TWO);
+    const cookie = await h.login();
+    await h.request('/api/v1/admin/monitors', {
+      method: 'POST',
+      cookie,
+      json: { groupId: 'edge', spec: { id: 'dns', name: 'DNS', type: 'tcp', host: '127.0.0.1', port: 1 } },
+    });
+    await h.runtime.applyConfig(
+      parseConfig(
+        yaml(`
+  - name: Edge EU
+    id: edge
+    monitors:
+      - { id: cdn, name: CDN, type: tcp, host: 127.0.0.1, port: 1 }
+  - name: Edge
+    id: edge-us
+    monitors:
+      - { id: lb, name: LB, type: tcp, host: 127.0.0.1, port: 1 }
+`),
+        {},
+      ),
+    );
+    expect(h.runtime.monitors.require('dns')).toMatchObject({ groupId: 'edge', group: 'Edge EU' });
   });
 
   it('keep their monitors when renamed, and match an exact name before one in another case', async () => {
