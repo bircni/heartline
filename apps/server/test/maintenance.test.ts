@@ -344,6 +344,40 @@ describe('maintenance scope', () => {
   });
 });
 
+describe('stored recurrence rules', () => {
+  it('ignores a stored rule that cannot run instead of failing or stalling every request', async () => {
+    const { req, m } = await setup();
+    const now = Date.now();
+    const row = (id: string, recurrence: string) => ({
+      id,
+      title: id,
+      description: null,
+      starts_at: now - 86_400_000,
+      ends_at: now - 86_400_000 + 30 * MIN,
+      recurrence,
+      created_at: now,
+      created_by: null,
+      status: 'scheduled',
+      started_at: null,
+      completed_at: null,
+    });
+    // Lands on every 24th hour from its start, never at a BYHOUR three hours later: rrule would never return.
+    const stuck = `FREQ=HOURLY;INTERVAL=24;BYHOUR=${(new Date(now - 86_400_000).getUTCHours() + 3) % 24}`;
+    await h!.runtime.db.kysely
+      .insertInto('maintenances')
+      .values([row('typo', 'FREQ=WEEKLY;BYDAY=SO'), row('busy', 'FREQ=SECONDLY'), row('stuck', stuck)])
+      .execute();
+    await m.reload(now);
+    expect(m.list(now).map((w) => [w.id, w.status, w.nextStartsAt])).toEqual([
+      ['typo', 'completed', null],
+      ['busy', 'completed', null],
+      ['stuck', 'completed', null],
+    ]);
+    expect(m.isActive('web', now)).toBe(false);
+    expect((await req('/overview')).status).toBe(200);
+  });
+});
+
 describe('maintenance migration', () => {
   it('sets the status of one-off windows from their times', async () => {
     const db = openDb('sqlite::memory:');

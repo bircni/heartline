@@ -122,7 +122,7 @@ describe('incident and maintenance editing', () => {
           json: { endsAt: new Date(now).toISOString() },
         })
       ).status,
-    ).toBe(409);
+    ).toBe(400);
     expect(
       (
         await h.request(`/api/v1/admin/maintenance/${created.id}`, {
@@ -132,6 +132,81 @@ describe('incident and maintenance editing', () => {
         })
       ).status,
     ).toBe(400);
+  });
+});
+
+describe('maintenance recurrence validation', () => {
+  it('refuses rules it cannot run with 400, and only maps recurrence errors to it', async () => {
+    const cookie = await h.login();
+    const start = Date.now() + 3_600_000;
+    const create = (recurrence: string) =>
+      h.request('/api/v1/admin/maintenance', {
+        method: 'POST',
+        cookie,
+        json: {
+          title: 'Patches',
+          startsAt: new Date(start).toISOString(),
+          endsAt: new Date(start + 3_600_000).toISOString(),
+          recurrence,
+          notify: false,
+        },
+      });
+    const hour = new Date(start).getUTCHours();
+    const weekday = (after: number) =>
+      ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][(new Date(start).getUTCDay() + after) % 7];
+    for (const rule of [
+      'FREQ=WEEKLY;BYDAY=SO', // no such weekday
+      'FREQ=WEEKLY;INTERVAL=0',
+      'FREQ=WEEKLY;INTERVAL=abc',
+      'FREQ=DAILY;COUNT=abc',
+      'FREQ=SECONDLY',
+      'FREQ=MINUTELY;INTERVAL=30',
+      'FREQ=HOURLY;BYMINUTE=0,30',
+      'FREQ=WEEKLY;TZID=Europe/Berlin',
+      'FREQ=NEVER',
+      // Never happens: rrule would search until the year 9999, or forever.
+      'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30',
+      'FREQ=HOURLY;BYMONTH=2;BYMONTHDAY=30',
+      'FREQ=HOURLY;BYWEEKNO=53;BYMONTH=6',
+      `FREQ=HOURLY;INTERVAL=24;BYHOUR=${(hour + 3) % 24}`,
+      `FREQ=HOURLY;INTERVAL=2;BYHOUR=${(hour + 1) % 24}`,
+      `FREQ=HOURLY;INTERVAL=168;BYDAY=${weekday(1)}`,
+      `FREQ=DAILY;INTERVAL=7;BYDAY=${weekday(1)}`,
+      'FREQ=HOURLY;BYSETPOS=2',
+      'FREQ=DAILY;BYHOUR=1,13;BYSETPOS=3',
+      'FREQ=DAILY;BYMINUTE=0,30;BYSETPOS=3',
+      'FREQ=WEEKLY;BYDAY=MO;BYSETPOS=2',
+      'FREQ=DAILY;BYHOUR=0,2,4,6,8,10,12,14,16,18,20,22,23;BYMINUTE=0,30', // 26 a day
+    ]) {
+      const t = performance.now();
+      const res = await create(rule);
+      expect([rule, res.status]).toEqual([rule, 400]);
+      expect((await res.json()).error).toMatch(/^invalid recurrence: /);
+      // About 30 ms each; the bound only has to catch a walk to the year 9999, with room for a busy CI machine.
+      expect([rule, performance.now() - t < 3000]).toEqual([rule, true]);
+    }
+    for (const rule of [
+      'FREQ=HOURLY;INTERVAL=6',
+      'RRULE:FREQ=MONTHLY;BYDAY=1SA',
+      'FREQ=WEEKLY;BYDAY=SU',
+      'FREQ=MINUTELY;INTERVAL=120', // every two hours
+      `FREQ=HOURLY;INTERVAL=24;BYHOUR=${hour}`,
+      `FREQ=DAILY;INTERVAL=7;BYDAY=${weekday(0)}`,
+      'FREQ=DAILY;BYHOUR=1,13;BYSETPOS=2',
+      'FREQ=DAILY;BYHOUR=2;BYMINUTE=0,30',
+      'FREQ=DAILY;BYHOUR=2;BYMINUTE=0,30;BYSETPOS=2',
+      'FREQ=WEEKLY;BYDAY=SA,SU;BYHOUR=0,6,12,18;BYMINUTE=0,15,30,45;BYSECOND=0', // 16 a day
+      'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;BYSETPOS=-1',
+      'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1',
+    ])
+      expect([rule, (await create(rule)).status]).toEqual([rule, 201]);
+
+    const w = (await (await create('FREQ=WEEKLY')).json()) as Maintenance;
+    const put = (id: string, json: object) =>
+      h.request(`/api/v1/admin/maintenance/${id}`, { method: 'PUT', cookie, json });
+    expect((await put(w.id, { recurrence: 'FREQ=WEEKLY;BYDAY=XX' })).status).toBe(400);
+    expect((await put(w.id, { services: ['invalid-db'] })).status).toBe(404);
+    expect((await put('invalid-id', { title: 'x' })).status).toBe(404);
   });
 });
 

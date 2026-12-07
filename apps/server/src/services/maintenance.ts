@@ -14,9 +14,10 @@ import { newId } from '../util/ids.ts';
 import { log } from '../util/log.ts';
 import { type AuditService, SYSTEM } from './audit.ts';
 import type { MonitorService } from './monitors.ts';
-import { ConflictError, NotFoundError } from './monitors.ts';
+import { ConflictError, NotFoundError, ValidationError } from './monitors.ts';
 
-const { RRule } = rrulePkg;
+const { RRule, Weekday } = rrulePkg;
+type Rule = InstanceType<typeof RRule>;
 
 /** A start or end noticed this much later (e.g. after downtime) is recorded without notifying. */
 const LATE_MS = 15 * 60_000;
@@ -44,29 +45,174 @@ interface Window {
   status: MaintenanceStatus;
   startedAt: number | null;
   completedAt: number | null;
+  /** The parsed recurrence; null for one-off windows and for stored rules that cannot run. */
+  rule: Rule | null;
 }
 
-function toIcsDate(ms: number): string {
-  return new Date(ms)
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}/, '');
+/** Rules repeating more often than hourly would make lookups walk through thousands of occurrences. */
+const FREQUENCIES = new Set<number>([RRule.YEARLY, RRule.MONTHLY, RRule.WEEKLY, RRule.DAILY, RRule.HOURLY]);
+
+/** Values the numeric RRULE parts can take (RFC 5545). */
+const RANGES: Record<string, [number, number]> = {
+  count: [1, Infinity],
+  interval: [1, Infinity],
+  bymonth: [1, 12],
+  byhour: [0, 23],
+  byminute: [0, 59],
+  bysecond: [0, 59],
+  byeaster: [-366, 366],
+  bysetpos: [-366, 366],
+  bymonthday: [-31, 31],
+  byyearday: [-366, 366],
+  byweekno: [-53, 53],
+};
+/** Parts that count from either end, so 0 is no position. */
+const NONZERO = new Set(['bysetpos', 'bymonthday', 'byyearday', 'byweekno']);
+
+/** A rule without an occurrence this soon after its start never has one, as far as anyone cares. */
+const FIRST_WITHIN_MS = 10 * 366 * 86_400_000;
+
+const invalid = (why: string) => new ValidationError(`invalid recurrence: ${why}`);
+
+const DAY_MS = 86_400_000;
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
+const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+
+/**
+ * rrule stops only at a date it produces, or in the year 9999: it walks a rule that never produces one up
+ * to there, for seconds or, hour by hour, for minutes, and never returns for an HOURLY rule whose INTERVAL
+ * misses every BYHOUR. So the days a rule allows are looked up year by year, which takes milliseconds, and
+ * one of the periods it visits must have enough of them within ten years.
+ */
+function checkReachable(rule: Rule): void {
+  const o = rule.options;
+  const k = o.interval;
+  const startHour = o.dtstart.getUTCHours();
+  // The hours an HOURLY rule stops at; the others start each day at the start's hour.
+  const hours = o.freq === RRule.HOURLY ? (o.byhour ?? HOURS) : [startHour];
+  if (!hours.some((h) => (h - startHour) % gcd(k, 24) === 0))
+    throw invalid(
+      `INTERVAL=${k} from a start at ${startHour}:00 never lands on a BYHOUR; change one of them`,
+    );
+  // BYSETPOS picks the n-th time of a period; rrule finds one for every position counted from the end.
+  const times = o.freq === RRule.HOURLY ? 1 : o.byhour.length * o.byminute.length * o.bysecond.length;
+  const pos = o.bysetpos?.length && o.bysetpos.every((p) => p > 0) ? Math.min(...o.bysetpos) : 1;
+  const need = Math.ceil(pos / times); // days in one period
+  if (need > 1 && o.freq >= RRule.DAILY)
+    throw invalid(
+      `BYSETPOS=${pos} is out of reach: each ${o.freq === RRule.DAILY ? 'day' : 'hour'} has ${times} time${times > 1 ? 's' : ''}`,
+    );
+  // The rule visits every INTERVAL-th period from the start's. Days count from Thursday 1 January 1970.
+  const period = (d: number) => {
+    const date = new Date(d * DAY_MS);
+    if (o.freq === RRule.YEARLY) return date.getUTCFullYear();
+    if (o.freq === RRule.MONTHLY) return date.getUTCFullYear() * 12 + date.getUTCMonth();
+    if (o.freq === RRule.WEEKLY) return Math.floor((d + 3 - o.wkst) / 7);
+    return d;
+  };
+  const day0 = Math.floor(o.dtstart.getTime() / DAY_MS);
+  const hour0 = day0 * 24 + startHour;
+  const reached = (d: number) =>
+    o.freq === RRule.HOURLY
+      ? hours.some((h) => d * 24 + h >= hour0 && (d * 24 + h - hour0) % k === 0)
+      : (period(d) - period(day0)) % k === 0;
+  const nth = (o.bynweekday ?? []).map(([day, n]) => new Weekday(day as number, n));
+  const days = new RRule(
+    {
+      freq: RRule.YEARLY,
+      dtstart: new Date(day0 * DAY_MS),
+      wkst: o.wkst,
+      // In a monthly rule, 2MO is the second Monday of each month.
+      bymonth: o.bymonth ?? (nth.length && o.freq === RRule.MONTHLY ? MONTHS : null),
+      byweekno: o.byweekno,
+      byyearday: o.byyearday,
+      bymonthday: [...o.bymonthday, ...o.bynmonthday],
+      // All days rather than none, which would make rrule fill in the start's month and day.
+      byweekday: o.byweekday || nth.length ? [...(o.byweekday ?? []), ...nth] : WEEKDAYS,
+      byeaster: o.byeaster,
+      byhour: 0,
+      byminute: 0,
+      bysecond: 0,
+    },
+    true,
+  );
+  let last = NaN;
+  let count = 0;
+  days.between(days.options.dtstart, new Date(o.dtstart.getTime() + FIRST_WITHIN_MS), true, (date) => {
+    const d = date.getTime() / DAY_MS;
+    if (!reached(d)) return true;
+    count = period(d) === last ? count + 1 : 1;
+    last = period(d);
+    return count < need;
+  });
+  if (count < need) throw invalid('it has no occurrence within ten years of the start');
 }
 
-export function parseRecurrence(startsAt: number, recurrence: string): InstanceType<typeof RRule> {
-  const rule = recurrence.replace(/^RRULE:/i, '');
-  return RRule.fromString(`DTSTART:${toIcsDate(startsAt)}\nRRULE:${rule}`);
+/**
+ * Parses a window's RRULE. Rules that cannot run throw a ValidationError: unknown or out-of-range parts,
+ * more than 24 starts a day, or no occurrence within ten years of the start.
+ */
+export function parseRecurrence(startsAt: number, recurrence: string): Rule {
+  let options: ReturnType<typeof RRule.parseString>;
+  try {
+    options = RRule.parseString(recurrence.replace(/^RRULE:/i, ''));
+  } catch (error) {
+    throw invalid(error instanceof TypeError ? 'it has an unknown value' : (error as Error).message);
+  }
+  if ('dtstart' in options || 'tzid' in options)
+    throw invalid("leave out DTSTART and TZID: the window's start is used");
+  for (const [key, value] of Object.entries(options)) {
+    const range = RANGES[key];
+    const ok = (v: unknown) =>
+      v !== undefined &&
+      (!range ||
+        (Number.isInteger(v) &&
+          (v as number) >= range[0] &&
+          (v as number) <= range[1] &&
+          (v !== 0 || !NONZERO.has(key))));
+    if (!(Array.isArray(value) ? value : [value]).every(ok))
+      throw invalid(`${key === 'byweekday' ? 'BYDAY' : key.toUpperCase()} has an invalid value`);
+  }
+  // Stepping whole hours, MINUTELY and SECONDLY rules are HOURLY ones.
+  const perHour = options.freq === RRule.MINUTELY ? 60 : options.freq === RRule.SECONDLY ? 3600 : 0;
+  if (perHour && (options.interval ?? 1) % perHour === 0)
+    options = { ...options, freq: RRule.HOURLY, interval: (options.interval as number) / perHour };
+  if (options.freq === undefined) throw invalid('FREQ is missing');
+  // At most 24 starts a day: an hourly rule starts once an hour, a slower one at up to 24 times of day.
+  const times = (part: number | number[] | null | undefined) => Math.max(1, [part ?? []].flat().length);
+  const perDay =
+    (options.freq === RRule.HOURLY ? 24 : times(options.byhour)) *
+    times(options.byminute) *
+    times(options.bysecond);
+  if (!FREQUENCIES.has(options.freq) || perDay > 24)
+    throw invalid(
+      'it can start at most 24 times a day: use FREQ=HOURLY with at most one BYMINUTE and BYSECOND, or DAILY, WEEKLY, MONTHLY or YEARLY with at most 24 combinations of BYHOUR, BYMINUTE and BYSECOND',
+    );
+  // Whole seconds, like a DTSTART line.
+  const dtstart = Math.floor(startsAt / 1000) * 1000;
+  let rule: Rule;
+  try {
+    // No cache: the rule lives as long as the window, and rrule keeps and scans every lookup it ever made.
+    rule = new RRule({ ...options, dtstart: new Date(dtstart) }, true);
+  } catch (error) {
+    throw invalid((error as Error).message);
+  }
+  checkReachable(rule);
+  const first = rule.between(new Date(dtstart), new Date(dtstart + FIRST_WITHIN_MS), true, (_, n) => n < 1);
+  if (!first.length) throw invalid('it has no occurrence within ten years of the start');
+  return rule;
 }
 
 /** The occurrence active at `at`, or the next one after it. */
 export function occurrence(
-  w: Pick<Window, 'startsAt' | 'endsAt' | 'recurrence'>,
+  w: Pick<Window, 'startsAt' | 'endsAt' | 'recurrence' | 'rule'>,
   at: number,
 ): { start: number; end: number } | null {
   const length = w.endsAt - w.startsAt;
   if (!w.recurrence) return w.endsAt > at ? { start: w.startsAt, end: w.endsAt } : null;
-  const rule = parseRecurrence(w.startsAt, w.recurrence);
-  const next = rule.after(new Date(at - length), true);
+  const next = w.rule?.after(new Date(at - length), true);
   return next ? { start: next.getTime(), end: next.getTime() + length } : null;
 }
 
@@ -74,7 +220,7 @@ export function occurrence(
 function lastStarted(w: Window, at: number): { start: number; end: number } | null {
   const length = w.endsAt - w.startsAt;
   if (!w.recurrence) return w.startsAt <= at ? { start: w.startsAt, end: w.endsAt } : null;
-  const prev = parseRecurrence(w.startsAt, w.recurrence).before(new Date(at), true);
+  const prev = w.rule?.before(new Date(at), true);
   return prev ? { start: prev.getTime(), end: prev.getTime() + length } : null;
 }
 
@@ -114,6 +260,8 @@ export class MaintenanceService {
   #windows: Window[] = [];
   #updates: (MaintenanceUpdateDto & { maintenanceId: string })[] = [];
   #occurrences = new Map<string, { startedAt: number | null; completedAt: number | null }>();
+  /** Parsed recurrences by start and rule, kept across reloads; null for a rule that cannot run. */
+  #rules = new Map<string, Rule | null>();
   /** Lead time of the reminder; 0 sends none. */
   reminderBeforeMs = 3_600_000;
   /** Whether the ops channels hear about maintenance. */
@@ -148,6 +296,7 @@ export class MaintenanceService {
     ]);
     if (seq < this.#reloadApplied) return;
     this.#reloadApplied = seq;
+    const rules = new Map<string, Rule | null>();
     this.#windows = rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -159,7 +308,9 @@ export class MaintenanceService {
       status: r.status as MaintenanceStatus,
       startedAt: r.started_at,
       completedAt: r.completed_at,
+      rule: r.recurrence ? this.#rule(r.id, r.title, r.starts_at, r.recurrence, rules) : null,
     }));
+    this.#rules = rules;
     this.#updates = updates.map((u) => ({
       id: u.id,
       maintenanceId: u.maintenance_id,
@@ -174,6 +325,32 @@ export class MaintenanceService {
         { startedAt: o.started_at, completedAt: o.completed_at },
       ]),
     );
+  }
+
+  #rule(
+    id: string,
+    title: string,
+    startsAt: number,
+    recurrence: string,
+    keep: Map<string, Rule | null>,
+  ): Rule | null {
+    const key = `${startsAt} ${recurrence}`;
+    let rule = this.#rules.get(key);
+    if (rule === undefined) {
+      try {
+        rule = parseRecurrence(startsAt, recurrence);
+      } catch (error) {
+        // Saved before rules were checked: running it could fail or stall every request.
+        log.warn('ignoring a maintenance window whose recurrence cannot run; edit or delete it', {
+          maintenance: id,
+          title,
+          error: (error as Error).message,
+        });
+        rule = null;
+      }
+    }
+    keep.set(key, rule);
+    return rule;
   }
 
   /** Whether `at` is within a window covering the service. */
@@ -198,8 +375,7 @@ export class MaintenanceService {
         continue;
       }
       const length = w.endsAt - w.startsAt;
-      const rule = parseRecurrence(w.startsAt, w.recurrence);
-      for (const d of rule.between(new Date(from - length), new Date(to), true))
+      for (const d of w.rule?.between(new Date(from - length), new Date(to), true) ?? [])
         all.push([d.getTime(), d.getTime() + length]);
     }
     all.sort((a, b) => a[0] - b[0]);
@@ -343,7 +519,7 @@ export class MaintenanceService {
     if (!w) throw new NotFoundError(`maintenance "${id}" not found`);
     const startsAt = patch.startsAt?.getTime() ?? w.startsAt;
     const endsAt = patch.endsAt?.getTime() ?? w.endsAt;
-    if (endsAt <= startsAt) throw new ConflictError('endsAt must be after startsAt');
+    if (endsAt <= startsAt) throw new ValidationError('endsAt must be after startsAt');
     const recurrence = patch.recurrence === undefined ? w.recurrence : patch.recurrence;
     if (recurrence) parseRecurrence(startsAt, recurrence);
     // Services already in the window stay, also when their monitor has left status.yaml.

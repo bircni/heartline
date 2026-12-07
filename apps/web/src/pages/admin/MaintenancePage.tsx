@@ -170,7 +170,11 @@ function Editor({ existing, onDone }: { existing: Maintenance | null; onDone: ()
             />
           </Field>
         </div>
-        <Field label="Repeats" htmlFor="mt-rec" hint="Any RFC 5545 rule works, e.g. FREQ=WEEKLY;BYDAY=SU">
+        <Field
+          label="Repeats"
+          htmlFor="mt-rec"
+          hint="An RFC 5545 rule that repeats at most hourly, e.g. FREQ=WEEKLY;BYDAY=SU"
+        >
           <div className="flex gap-2">
             <select
               id="mt-rec"

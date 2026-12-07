@@ -13,7 +13,7 @@ import { render, teamsPayload } from '../src/notify/index.ts';
 import { confirmMail } from '../src/notify/subscriber-mail.ts';
 import { periodOf } from '../src/scheduler/scheduler.ts';
 import type { LoadedMonitor } from '../src/services/monitors.ts';
-import { occurrence } from '../src/services/maintenance.ts';
+import { occurrence, parseRecurrence } from '../src/services/maintenance.ts';
 import { dayState, uptimeOf } from '../src/services/queries.ts';
 import { nextState, p95 } from '../src/status/engine.ts';
 import { dayKey } from '@heartline/shared';
@@ -364,7 +364,13 @@ describe('plugin output', () => {
 
 describe('maintenance recurrence', () => {
   const start = Date.UTC(2026, 10, 1, 2, 0); // Sunday 02:00 UTC
-  const w = { startsAt: start, endsAt: start + 30 * 60_000, recurrence: 'FREQ=WEEKLY;BYDAY=SU' };
+  const recurrence = 'FREQ=WEEKLY;BYDAY=SU';
+  const w = {
+    startsAt: start,
+    endsAt: start + 30 * 60_000,
+    recurrence,
+    rule: parseRecurrence(start, recurrence),
+  };
   it('finds the active and next occurrences', () => {
     expect(occurrence(w, start + 10 * 60_000)).toEqual({ start, end: start + 30 * 60_000 });
     expect(occurrence(w, start + 60 * 60_000)?.start).toBe(start + 7 * 86_400_000);

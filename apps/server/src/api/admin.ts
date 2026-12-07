@@ -411,45 +411,28 @@ export function adminRoutes(app: AppContext) {
   // Maintenance
   r.post('/maintenance', write, async (c) => {
     const p = principalOf(c);
-    try {
-      const input = await body(c, maintenanceCreateSchema);
-      const m = await app.maintenance.create(input, p.name);
-      await audit(c, {
-        action: 'maintenance.create',
-        entityType: 'maintenance',
-        entityId: m.id,
-        summary: `Scheduled maintenance “${m.title}”`,
-        detail: input,
-      });
-      return c.json(m, 201);
-    } catch (error) {
-      if (error instanceof NotFoundError || error instanceof z.ZodError) throw error;
-      if (error instanceof Error && /rrule|Unknown|Invalid/i.test(error.message))
-        throw new BadRequestError(`invalid recurrence: ${error.message}`);
-      throw error;
-    }
+    const input = await body(c, maintenanceCreateSchema);
+    const m = await app.maintenance.create(input, p.name);
+    await audit(c, {
+      action: 'maintenance.create',
+      entityType: 'maintenance',
+      entityId: m.id,
+      summary: `Scheduled maintenance “${m.title}”`,
+      detail: input,
+    });
+    return c.json(m, 201);
   });
   r.put('/maintenance/:id', write, async (c) => {
-    try {
-      const input = await body(c, maintenanceUpdateSchema);
-      const m = await app.maintenance.update(c.req.param('id'), input);
-      await audit(c, {
-        action: 'maintenance.update',
-        entityType: 'maintenance',
-        entityId: m.id,
-        summary: `Updated maintenance “${m.title}”`,
-        detail: input,
-      });
-      return c.json(m);
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        /rrule|Unknown|Invalid/i.test(error.message) &&
-        !(error instanceof z.ZodError)
-      )
-        throw new BadRequestError(`invalid recurrence: ${error.message}`);
-      throw error;
-    }
+    const input = await body(c, maintenanceUpdateSchema);
+    const m = await app.maintenance.update(c.req.param('id'), input);
+    await audit(c, {
+      action: 'maintenance.update',
+      entityType: 'maintenance',
+      entityId: m.id,
+      summary: `Updated maintenance “${m.title}”`,
+      detail: input,
+    });
+    return c.json(m);
   });
   r.post('/maintenance/:id/updates', write, async (c) => {
     const p = principalOf(c);
