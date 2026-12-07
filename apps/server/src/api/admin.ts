@@ -495,6 +495,9 @@ export function adminRoutes(app: AppContext) {
   });
   r.delete('/tokens/:id', read, async (c) => {
     const p = principalOf(c);
+    // A leaked read token must not be able to cut off its owner's other tokens.
+    if (p.via === 'token' && p.scope !== 'admin' && c.req.param('id') !== p.tokenId)
+      throw new ForbiddenError('an API token can only revoke itself');
     await app.tokens.revoke(c.req.param('id'), p.scope === 'admin' ? null : p.userId);
     await audit(c, {
       action: 'token.revoke',

@@ -7,6 +7,11 @@ import { NotFoundError } from '../services/monitors.ts';
 
 export const TOKEN_PREFIX = 'hl_';
 
+/** The API token in an `Authorization` header; the scheme is case-insensitive (RFC 9110). */
+export function apiTokenFrom(authorization: string | null | undefined): string | null {
+  return /^bearer\s+(hl_\S+)\s*$/i.exec(authorization ?? '')?.[1] ?? null;
+}
+
 export interface TokenOwner {
   tokenId: string;
   userId: string;

@@ -159,6 +159,27 @@ describe('MCP with API tokens', () => {
     expect(JSON.stringify(audit)).not.toMatch(/URL-SECRET|HDR-SECRET/);
   });
 
+  it('accepts the Bearer scheme in any case', async () => {
+    const cookie = await h.login();
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'r', scopes: ['read'] },
+      })
+    ).json();
+    const res = await h.request('/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `bearer ${token}`,
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-06-18',
+      },
+      json: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    });
+    expect(res.status).toBe(200);
+  });
+
   it('challenges unauthenticated requests with protected resource metadata', async () => {
     const res = await h.request('/mcp', {
       method: 'POST',

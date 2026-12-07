@@ -2,6 +2,7 @@ import type { Role, Scope } from '@heartline/shared';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { AppContext } from '../context.ts';
 import { effectiveScope, isRole, maxScopeFor, scopeAtLeast } from './roles.ts';
+import { apiTokenFrom } from './tokens.ts';
 
 export interface Principal {
   userId: string;
@@ -11,6 +12,8 @@ export interface Principal {
   /** Effective permission for this request (role capped by token scopes). */
   scope: Scope;
   via: 'session' | 'token' | 'oauth';
+  /** The API token of this request, when `via` is `token`. */
+  tokenId?: string;
 }
 
 export type Vars = { Variables: { principal: Principal | null } };
@@ -33,10 +36,12 @@ export async function principalForUser(
 }
 
 export async function resolvePrincipal(app: AppContext, headers: Headers): Promise<Principal | null> {
-  const authz = headers.get('authorization');
-  if (authz?.startsWith('Bearer hl_')) {
-    const owner = await app.tokens.verify(authz.slice('Bearer '.length).trim());
-    return owner ? principalForUser(app, owner.userId, owner.scopes, 'token') : null;
+  const token = apiTokenFrom(headers.get('authorization'));
+  if (token) {
+    const owner = await app.tokens.verify(token);
+    if (!owner) return null;
+    const p = await principalForUser(app, owner.userId, owner.scopes, 'token');
+    return p && { ...p, tokenId: owner.tokenId };
   }
   const session = await app.auth.api.getSession({ headers }).catch(() => null);
   return session ? principalForUser(app, session.user.id, null, 'session') : null;

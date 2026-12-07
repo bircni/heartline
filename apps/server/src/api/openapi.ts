@@ -1196,10 +1196,10 @@ const paths: Record<string, Record<string, Op>> = {
   '/api/v1/admin/tokens/{id}': {
     delete: {
       ...scope('read'),
-      summary: 'Revoke a token',
+      summary: 'Revoke a token (an API token below admin can only revoke itself)',
       tags: ['Tokens'],
       parameters: [pathId('id', 'Token id')],
-      responses: { 204: E204, 404: E404 },
+      responses: { 204: E204, 403: E403, 404: E404 },
     },
   },
   '/api/v1/admin/users': {

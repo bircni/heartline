@@ -22,6 +22,7 @@ import { type Principal, principalForUser } from '../auth/principal.ts';
 import type { AuditInput } from '../services/audit.ts';
 import { mcpResource } from '../auth/auth.ts';
 import { OAUTH_SCOPES, oauthScopesToScopes, scopeAtLeast } from '../auth/roles.ts';
+import { apiTokenFrom } from '../auth/tokens.ts';
 import { describeTarget, runCheck } from '../checks/index.ts';
 import type { AppContext } from '../context.ts';
 import { groupFor, groupInputSchema } from '../api/admin.ts';
@@ -1069,9 +1070,8 @@ export function mcpHandler(app: AppContext): (req: Request) => Promise<Response>
   );
 
   return async (req) => {
-    const authz = req.headers.get('authorization');
-    if (authz?.startsWith('Bearer hl_')) {
-      const token = authz.slice(7).trim();
+    const token = apiTokenFrom(req.headers.get('authorization'));
+    if (token) {
       const owner = await app.tokens.verify(token);
       const principal = owner ? await principalForUser(app, owner.userId, owner.scopes, 'token') : null;
       if (!principal) return Response.json({ error: 'invalid or expired API token' }, { status: 401 });

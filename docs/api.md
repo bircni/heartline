@@ -59,7 +59,7 @@ Admin (`/api/v1/admin/…`):
 | `GET incidents/:id` (with draft postmortem), `PUT incidents/:id/postmortem`, `DELETE incidents/:id/postmortem`                     | write |
 | `GET templates?kind=`, `POST templates`, `PUT templates/:id`, `DELETE templates/:id` (`GET` needs read)                            | write |
 | `POST maintenance`, `PUT maintenance/:id`, `DELETE maintenance/:id`, `POST maintenance/:id/updates`                                | write |
-| `POST tokens`, `DELETE tokens/:id` (own; `GET tokens?all=true` needs admin)                                                        | read  |
+| `POST tokens`, `DELETE tokens/:id` (own; a token below admin only itself; `GET tokens?all=true` needs admin)                       | read  |
 | `POST monitors`, `PUT monitors/:id`, `DELETE monitors/:id`, `POST plugins/test`, `POST notifiers/:id/test`, `DELETE incidents/:id` | admin |
 | `POST monitors/:id/push-token` (new push URL)                                                                                      | admin |
 | `GET users`, `POST users`, `PATCH users/:id`, `DELETE users/:id`                                                                   | admin |

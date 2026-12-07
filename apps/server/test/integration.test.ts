@@ -542,6 +542,43 @@ describe('auth and permissions', () => {
     expect((await h.request('/api/v1/admin/monitors', { token: read.token })).status).toBe(401);
   });
 
+  it('accepts the Bearer scheme in any case', async () => {
+    const cookie = await h.login();
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'r', scopes: ['read'] },
+      })
+    ).json();
+    for (const scheme of ['bearer', 'BEARER', 'Bearer'])
+      expect(
+        (await h.request('/api/v1/admin/monitors', { headers: { authorization: `${scheme}  ${token}` } }))
+          .status,
+      ).toBe(200);
+  });
+
+  it('lets a token below admin revoke only itself', async () => {
+    const cookie = await h.login();
+    const create = async (scopes: string[]) =>
+      (
+        await h.request('/api/v1/admin/tokens', { method: 'POST', cookie, json: { name: 't', scopes } })
+      ).json();
+    const read = await create(['read']);
+    const write = await create(['write']);
+    const admin = await create(['admin']);
+    const revoke = (id: string, token: string) =>
+      h.request(`/api/v1/admin/tokens/${id}`, { method: 'DELETE', token });
+
+    expect((await revoke(admin.id, read.token)).status).toBe(403);
+    expect((await revoke(admin.id, write.token)).status).toBe(403);
+    expect((await h.request('/api/v1/admin/monitors', { token: admin.token })).status).toBe(200);
+    expect((await revoke(read.id, read.token)).status).toBe(204);
+    expect((await h.request('/api/v1/admin/monitors', { token: read.token })).status).toBe(401);
+    // Admin tokens keep managing every token, like an admin session.
+    expect((await revoke(write.id, admin.token)).status).toBe(204);
+  });
+
   it('caps what a viewer can do and grant', async () => {
     const cookie = await h.login();
     const created = await h.request('/api/v1/admin/users', {
