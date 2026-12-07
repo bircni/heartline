@@ -340,12 +340,16 @@ describe('history ranges', () => {
 describe('incident history paging', () => {
   it('pages with a cursor and filters by text, impact, service and state', async () => {
     const cookie = await h.login();
-    const make = (title: string, impact: string, services: string[]) =>
-      h.request('/api/v1/admin/incidents', {
+    const make = async (title: string, impact: string, services: string[]) => {
+      // Incidents from the same millisecond list in the order of their random ids; each gets its own.
+      const t = Date.now();
+      while (Date.now() === t) await new Promise((r) => setTimeout(r, 1));
+      return h.request('/api/v1/admin/incidents', {
         method: 'POST',
         cookie,
         json: { title, message: 'm', impact, services, notify: false },
       });
+    };
     for (let i = 0; i < 5; i++)
       await make(`Outage ${i}`, i % 2 ? 'major' : 'degraded', i < 2 ? ['api'] : ['web']);
     await make('Slow_search 100%', 'partial', []);
