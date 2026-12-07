@@ -113,7 +113,8 @@ export async function harness(configYaml = BASE_CONFIG, opts: HarnessOptions = {
 
   const request: Harness['request'] = (path, init = {}) => {
     const headers = new Headers(init.headers);
-    headers.set('origin', BASE);
+    // Like the status page in a browser, unless a test sends another origin.
+    if (!headers.has('origin')) headers.set('origin', BASE);
     if (init.json !== undefined) headers.set('content-type', 'application/json');
     if (init.cookie) headers.set('cookie', init.cookie);
     if (init.token) headers.set('authorization', `Bearer ${init.token}`);

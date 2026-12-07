@@ -6,7 +6,7 @@ import type { Kysely, Transaction } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../src/config/load.ts';
 import type { Database } from '../src/db/schema.ts';
-import { type Harness, ADMIN, BASE_CONFIG, harness } from './helpers.ts';
+import { type Harness, ADMIN, BASE, BASE_CONFIG, harness } from './helpers.ts';
 
 let h: Harness;
 beforeEach(async () => {
@@ -607,6 +607,49 @@ describe('auth and permissions', () => {
       ).status,
     ).toBe(403);
     expect((await h.request('/api/v1/admin/monitors', { cookie: viewer })).status).toBe(200);
+  });
+
+  it('accepts cookie writes only from the status page itself', async () => {
+    const cookie = await h.login();
+    // A form on a sibling subdomain: the SameSite=Lax cookie is sent, and the text/plain body is JSON.
+    const forged = (headers: Record<string, string>) =>
+      h.app.request(`${BASE}/api/v1/admin/users`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'text/plain', ...headers },
+        body: JSON.stringify({
+          email: 'evil@x.test',
+          name: 'Evil',
+          password: 'evil-password-123',
+          role: 'admin',
+        }),
+      });
+    const blog = await forged({ origin: 'http://blog.localhost:3999' });
+    expect(blog.status).toBe(403);
+    expect(await blog.text()).toMatch(/status page/);
+    expect((await forged({ 'sec-fetch-site': 'same-site' })).status).toBe(403);
+    const run = { method: 'POST', cookie, headers: { origin: 'https://evil.example' } };
+    expect((await h.request('/api/v1/admin/monitors/web/run', run)).status).toBe(403);
+    const users = await (await h.request('/api/v1/admin/users', { cookie })).json();
+    expect(users.map((u: { email: string }) => u.email)).toEqual([ADMIN.email]);
+
+    // The status page, browsers that only say same-origin, scripts (neither header) and API tokens still can.
+    expect((await h.request('/api/v1/admin/monitors/web/run', { method: 'POST', cookie })).status).toBe(200);
+    for (const headers of [{ cookie, 'sec-fetch-site': 'same-origin' }, { cookie }]) {
+      const res = await h.app.request(`${BASE}/api/v1/admin/monitors/web/run`, { method: 'POST', headers });
+      expect(res.status).toBe(200);
+    }
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'ci', scopes: ['write'] },
+      })
+    ).json();
+    const viaToken = await h.app.request(`${BASE}/api/v1/admin/monitors/web/run`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(viaToken.status).toBe(200);
   });
 
   it('prevents admins from demoting themselves', async () => {

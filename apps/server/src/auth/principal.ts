@@ -54,6 +54,32 @@ export function principalMiddleware(app: AppContext): MiddlewareHandler<Vars> {
   };
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Changes a browser makes with the session cookie must come from the status page itself. The cookie is
+ * SameSite=Lax, so pages on other subdomains of the same site still get it sent, and a form there can post a
+ * text/plain body that parses as JSON. Browsers send Origin or Sec-Fetch-Site with every such request; one
+ * with neither comes from a script, which no other page can make use the cookie. Browsers never attach API
+ * tokens on their own, so those need no check.
+ */
+export function sameOriginWrites(app: AppContext): MiddlewareHandler<Vars> {
+  const trusted = new Set(app.auth.options.trustedOrigins);
+  return async (c, next) => {
+    if (SAFE_METHODS.has(c.req.method) || c.get('principal')?.via !== 'session') return next();
+    const origin = c.req.header('origin');
+    const site = c.req.header('sec-fetch-site');
+    if (origin === undefined && site === undefined) return next();
+    if ((origin && trusted.has(origin)) || site === 'same-origin' || site === 'none') return next();
+    return c.json(
+      {
+        error: 'This change did not come from the status page at BASE_URL; open heartline at that address.',
+      },
+      403,
+    );
+  };
+}
+
 export function requireScope(needed: Scope): MiddlewareHandler<Vars> {
   return async (c, next) => {
     const p = c.get('principal');

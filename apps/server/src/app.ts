@@ -15,7 +15,7 @@ import { pushRoutes } from './api/push.ts';
 import { v2Routes } from './api/v2.ts';
 import { subscribeRoutes, subscriberLinkRoutes } from './api/subscribers.ts';
 import { mcpAvailable } from './auth/auth.ts';
-import { type Vars, principalMiddleware } from './auth/principal.ts';
+import { type Vars, principalMiddleware, sameOriginWrites } from './auth/principal.ts';
 import type { AppContext } from './context.ts';
 import { basePathOf } from './env.ts';
 import { mcpHandler } from './mcp/server.ts';
@@ -156,6 +156,7 @@ export function createApp(app: AppContext) {
   h.get('/api/docs', (c) => c.html(docsHtml(doc())));
 
   h.use('/api/v1/*', principalMiddleware(app));
+  h.use('/api/v1/*', sameOriginWrites(app));
   // Anonymous reads are limited per replica; signed-in users and API tokens are not.
   h.use(
     '/api/v1/*',

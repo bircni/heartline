@@ -2,7 +2,8 @@
 
 The full description is served by the instance: `GET /api/v1/openapi.json` (OpenAPI 3.1) and
 `/api/docs`. Timestamps are Unix milliseconds. Admin routes take the browser session or
-`Authorization: Bearer hl_…` with an API token whose scopes are `read` ⊂ `write` ⊂ `admin`.
+`Authorization: Bearer hl_…` with an API token whose scopes are `read` ⊂ `write` ⊂ `admin`. Changes a
+browser makes with the session are only accepted from the status page itself (an `Origin` of `BASE_URL`).
 
 Links in subscriber e-mails use `POST /api/v1/subscribers/confirm`, `GET|PATCH|DELETE /api/v1/subscribers/me`
 (header `X-Subscriber-Token`), `POST /api/v1/subscribers/unsubscribe?t=` and `POST /api/v1/subscribers/manage-link`.
