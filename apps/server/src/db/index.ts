@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { NodeSqliteDialect } from '@better-auth/kysely-adapter/node-sqlite-dialect';
 import { type DialectAdapter, Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
+import { log } from '../util/log.ts';
 import type { Database } from './schema.ts';
 
 export type DbKind = 'sqlite' | 'postgres';
@@ -34,6 +35,11 @@ class SqliteDialect extends NodeSqliteDialect {
 export function openDb(url: string): Db {
   if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
     const pool = new pg.Pool({ connectionString: url, max: 10 });
+    // pg reports a connection that a database restart or failover ends as an 'error' event, and an
+    // 'error' event nobody listens to ends the process. Idle connections report it on the pool; on a
+    // connection in use, the query fails anyway.
+    pool.on('error', (error) => log.warn('lost a database connection', { error }));
+    pool.on('connect', (client) => client.on('error', () => {}));
     const kysely = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
     return { kind: 'postgres', kysely, pool, close: () => kysely.destroy() };
   }

@@ -1,12 +1,14 @@
+import { EventEmitter } from 'node:events';
 import { PGlite, types } from '@electric-sql/pglite';
 import type { Overview } from '@heartline/shared';
-import { Kysely, PGliteDialect } from 'kysely';
-import { describe, expect, it } from 'vitest';
+import { Kysely, PGliteDialect, sql } from 'kysely';
+import type pg from 'pg';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../src/config/load.ts';
 import type { Db } from '../src/db/index.ts';
 import { openDb } from '../src/db/index.ts';
 import type { Database } from '../src/db/schema.ts';
-import { BASE_CONFIG, harness } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
 
 /** The same scenario against any Postgres: migrations, upserts, bigint timestamps, auth tables. */
 async function exercise(db: Db) {
@@ -63,6 +65,68 @@ describe('postgres (PGlite)', () => {
   }, 60_000);
 });
 
+/** A pool with one connection that answers the leader election and can fail like a dropped socket. */
+function lockPool(lockQuery: () => Promise<unknown> = async () => ({ rows: [{ locked: true }] })) {
+  const client = Object.assign(new EventEmitter(), {
+    released: [] as unknown[],
+    query: (text: string) =>
+      text.includes('pg_try_advisory_lock') ? lockQuery() : Promise.resolve({ rows: [] }),
+    release: (error?: unknown) => void client.released.push(error),
+  });
+  return { client, pool: { connect: async () => client } as unknown as pg.Pool };
+}
+
+describe('postgres connection loss', () => {
+  let h: Harness | null = null;
+  afterEach(async () => {
+    await h?.close();
+    h = null;
+  });
+
+  it('keeps the process alive when idle or busy connections drop', async () => {
+    const db = openDb('postgres://heartline@127.0.0.1:1/heartline');
+    const pool = db.pool as pg.Pool;
+    const conn = new EventEmitter();
+    pool.emit('connect', conn);
+    const dropped = new Error('Connection terminated unexpectedly');
+    expect(() => conn.emit('error', dropped)).not.toThrow();
+    expect(() => pool.emit('error', dropped)).not.toThrow();
+    await db.close();
+  });
+
+  it('gives up leadership when the lock connection drops, and frees the connection', async () => {
+    const { client, pool } = lockPool();
+    h = await harness(undefined, { db: { ...openDb('sqlite::memory:'), pool } });
+    await h.runtime.scheduler.start();
+    expect(h.runtime.scheduler.isLeader).toBe(true);
+    client.emit('error', new Error('Connection terminated unexpectedly'));
+    expect(h.runtime.scheduler.isLeader).toBe(false);
+    expect(client.released).toEqual([true]);
+  });
+
+  it('shuts down cleanly when the lock connection drops while it unlocks', async () => {
+    const { client, pool } = lockPool();
+    h = await harness(undefined, { db: { ...openDb('sqlite::memory:'), pool } });
+    await h.runtime.scheduler.start();
+    // Like pg: 'error' comes before the running query rejects.
+    client.query = () => {
+      const dropped = new Error('Connection terminated unexpectedly');
+      client.emit('error', dropped);
+      return Promise.reject(dropped);
+    };
+    await expect(h.runtime.scheduler.stop()).resolves.toBeUndefined();
+    expect(client.released).toEqual([true]);
+  });
+
+  it('frees the connection when the election query fails', async () => {
+    const { client, pool } = lockPool(() => Promise.reject(new Error('Connection terminated unexpectedly')));
+    h = await harness(undefined, { db: { ...openDb('sqlite::memory:'), pool } });
+    await h.runtime.scheduler.start();
+    expect(h.runtime.scheduler.isLeader).toBe(false);
+    expect(client.released).toEqual([true]);
+  });
+});
+
 const docker = await import('testcontainers')
   .then((m) => m.getContainerRuntimeClient())
   .then(
@@ -79,13 +143,27 @@ describe.skipIf(!docker)('postgres (container)', () => {
       await exercise(openDb(container.getConnectionUri()));
       const a = await harness(undefined, { db: openDb(container.getConnectionUri()) });
       const b = await harness(undefined, { db: openDb(container.getConnectionUri()) });
+      const other = openDb(container.getConnectionUri());
       try {
         await a.runtime.scheduler.start();
         await b.runtime.scheduler.start();
         expect([a.runtime.scheduler.isLeader, b.runtime.scheduler.isLeader].filter(Boolean)).toHaveLength(1);
+        const [leader, follower] = a.runtime.scheduler.isLeader ? [a, b] : [b, a];
+
+        // A database restart ends every connection: the leader gives up its lock, nobody crashes.
+        await sql`select pg_terminate_backend(pid) from pg_stat_activity
+          where datname = current_database() and pid <> pg_backend_pid()`.execute(other.kysely);
+        await vi.waitFor(() => expect(leader.runtime.scheduler.isLeader).toBe(false));
+        // Requests that hit a dead connection fail; the pool then opens new ones.
+        await vi.waitFor(async () => expect((await follower.request('/api/v1/overview')).status).toBe(200));
+        // The next election, here started by hand, moves the checks to the other replica.
+        await follower.runtime.scheduler.stop();
+        await follower.runtime.scheduler.start();
+        expect(follower.runtime.scheduler.isLeader).toBe(true);
       } finally {
         await a.close();
         await b.close();
+        await other.close();
       }
     } finally {
       await container.stop();

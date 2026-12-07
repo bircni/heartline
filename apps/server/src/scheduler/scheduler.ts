@@ -76,14 +76,17 @@ export class Scheduler {
     this.#clearAll();
     // Let running checks and housekeeping finish before the database is closed.
     await Promise.allSettled(this.#inFlight);
-    if (this.#lockClient) {
+    // Cleared first, so a connection that drops during the unlock is released here and not twice.
+    const client = this.#lockClient;
+    this.#lockClient = null;
+    if (client) {
       try {
-        await this.#lockClient.query('select pg_advisory_unlock($1)', [LOCK_KEY]);
+        await client.query('select pg_advisory_unlock($1)', [LOCK_KEY]);
+        client.release();
       } catch {
-        /* connection may already be gone */
+        // The connection is gone; do not hand it back to the pool.
+        client.release(true);
       }
-      this.#lockClient.release();
-      this.#lockClient = null;
     }
     this.#leader = false;
   }
@@ -94,32 +97,48 @@ export class Scheduler {
       if (!this.#leader) this.#becomeLeader();
       return;
     }
-    if (this.#leader && this.#lockClient) {
+    const held = this.#lockClient;
+    if (this.#leader && held) {
       try {
-        await this.#lockClient.query('select 1');
+        await held.query('select 1');
         return;
-      } catch {
-        log.warn('lost scheduler leadership (lock connection failed)');
-        this.#lockClient.release(true);
-        this.#lockClient = null;
-        this.#leader = false;
-        this.#clearAll();
+      } catch (error) {
+        this.#lostLock(held, error);
       }
     }
+    let client: pg.PoolClient | undefined;
+    let locked = false;
     try {
-      const client = await this.#db.pool.connect();
+      client = await this.#db.pool.connect();
       const res = await client.query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [
         LOCK_KEY,
       ]);
-      if (res.rows[0]?.locked) {
-        this.#lockClient = client;
-        this.#becomeLeader();
-      } else {
-        client.release();
-      }
+      locked = Boolean(res.rows[0]?.locked);
     } catch (error) {
+      client?.release(true);
       log.warn('scheduler election failed', { error });
+      return;
     }
+    if (!locked) {
+      client.release();
+      return;
+    }
+    const lockClient = client;
+    // The lock ends with its session. Without a listener, pg's 'error' event for a dropped connection
+    // would end the process; with one, leadership ends right away instead of at the next heartbeat.
+    lockClient.on('error', (error) => this.#lostLock(lockClient, error));
+    this.#lockClient = lockClient;
+    this.#becomeLeader();
+  }
+
+  /** Stops running checks once the session that holds the lock has failed; the next election starts over. */
+  #lostLock(client: pg.PoolClient, error: unknown): void {
+    if (this.#lockClient !== client) return;
+    log.warn('lost scheduler leadership (lock connection failed)', { error });
+    this.#lockClient = null;
+    this.#leader = false;
+    this.#clearAll();
+    client.release(true);
   }
 
   #becomeLeader(): void {
