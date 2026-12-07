@@ -11,6 +11,11 @@ pnpm check        # lint, format, typecheck, test and build across all projects
 pnpm affected     # the same plus e2e, only for projects changed since main
 ```
 
+The server tests run on SQLite in the machine's time zone. `pnpm --filter @heartline/server test:pglite`
+runs them again on Postgres in this process ([PGlite](https://pglite.dev)) with the clock in
+Pacific/Auckland, 12 or 13 hours ahead of UTC with daylight saving time; CI runs both. `TEST_DB=pglite`
+alone switches the database for any `vitest` run.
+
 `LIVE_INTEL=1 pnpm exec vitest run test/catalog-live.test.ts` in `apps/server` checks the product catalog
 against the live OSV.dev API: every OSV package must have advisories. It needs network access, so it is not
 part of `pnpm test`.

@@ -9,6 +9,7 @@
     "start": "node src/index.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "test:pglite": "TEST_DB=pglite TZ=Pacific/Auckland vitest run --exclude test/postgres.test.ts",
     "demo": "node --env-file=.env.demo scripts/demo.ts",
     "lint": "oxlint",
     "format:check": "oxfmt --check"
@@ -51,6 +52,14 @@
           {
             "env": "CI"
           }
+        ]
+      },
+      "test:pglite": {
+        "cache": true,
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/docs/*.md"
         ]
       }
     }

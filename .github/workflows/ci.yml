@@ -32,7 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
       # Unit, integration, PGlite and Postgres (testcontainers) tests; Docker is available on the runner.
-      - run: pnpm exec nx affected -t lint format:check typecheck test build
+      # test:pglite runs the server tests once more on Postgres (PGlite) in Pacific/Auckland, far from UTC.
+      - run: pnpm exec nx affected -t lint format:check typecheck test test:pglite build
       - name: Audit production dependencies
         run: pnpm exec nx record -- pnpm audit --prod --audit-level high
         continue-on-error: true
