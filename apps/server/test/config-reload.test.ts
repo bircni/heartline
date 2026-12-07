@@ -62,6 +62,19 @@ describe('status.yaml reload', () => {
     await until(() => title() === 'Fixed');
   });
 
+  it('ignores a file that is empty for a moment, or holds only comments', async () => {
+    const path = await start();
+    const error = vi.spyOn(log, 'error');
+    for (const empty of ['', '# filled in by the deploy step\n---\n']) {
+      error.mockClear();
+      await writeFile(path, empty);
+      await until(() => error.mock.calls.some(([, fields]) => fields?.error === 'status.yaml is empty'));
+      expect(ids()).toEqual(['web', 'api']);
+    }
+    await writeFile(path, titled('Back'));
+    await until(() => title() === 'Back');
+  });
+
   it('tries a config that failed to apply again', async () => {
     const path = await start();
     const error = vi.spyOn(log, 'error');

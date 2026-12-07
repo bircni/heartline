@@ -1,10 +1,11 @@
 import { readFile, stat } from 'node:fs/promises';
 import { sha256 } from './util/ids.ts';
 import type { SiteInfo } from '@heartline/shared';
+import { parse } from 'yaml';
 import { type Auth, createAuth, mcpAvailable, migrateAuth, seedUsers } from './auth/auth.ts';
 import { TokenService } from './auth/tokens.ts';
 import { PluginRegistry } from './checks/plugins.ts';
-import { parseConfig } from './config/load.ts';
+import { ConfigError, parseConfig } from './config/load.ts';
 import type { AppConfig, NotifierConfig } from './config/schema.ts';
 import type { AppContext } from './context.ts';
 import { type Db, openDb } from './db/index.ts';
@@ -267,6 +268,9 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
         let next: AppConfig;
         try {
           next = parseConfig(text);
+          // Nothing but blanks or comments: most likely a write in progress or a failed template step,
+          // not a wish to drop every monitor.
+          if (parse(text) == null) throw new ConfigError('status.yaml is empty');
         } catch (error) {
           skip = { hash, until: Infinity };
           log.error('status.yaml is invalid; keeping the running config', {

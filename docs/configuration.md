@@ -10,9 +10,10 @@ log, except top-level keys starting with `x-`, a place for such anchors (`x-defa
 
 heartline reads the file every two seconds and applies a change once the file has not changed for half a
 second, also when an editor or a ConfigMap update replaces it. With Docker, mount the directory that holds
-it, not the file alone: a file mount keeps the old file after an editor replaced it. An invalid file is
-reported in the log and the running config stays; a change that fails to apply, for example while the
-database is unreachable, is tried again a minute later or as soon as the file changes.
+it, not the file alone: a file mount keeps the old file after an editor replaced it. An invalid file, or
+one that is empty or holds only comments, is reported in the log and the running config stays; a change
+that fails to apply, for example while the database is unreachable, is tried again a minute later or as
+soon as the file changes.
 
 ## Site
 
