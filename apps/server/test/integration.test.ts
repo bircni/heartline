@@ -47,6 +47,28 @@ describe('status engine', () => {
     expect(o.groups[0]?.services[0]?.bars.at(-1)?.state).toBe('down');
   });
 
+  it('prunes raw results past the retention and keeps the daily bars', async () => {
+    const now = Date.now();
+    const limit = now - 30 * 86_400_000;
+    await record('web', 'up', limit - 1);
+    await record('web', 'up', limit);
+    await record('web', 'up', now);
+    expect(await h.runtime.engine.pruneRawResults(30, now)).toBe(1);
+    const db = h.runtime.db.kysely;
+    const left = await db
+      .selectFrom('check_results')
+      .select('checked_at')
+      .where('monitor_id', '=', 'web')
+      .execute();
+    expect(left.map((r) => r.checked_at).toSorted((a, b) => a - b)).toEqual([limit, now]);
+    const days = await db
+      .selectFrom('daily_rollups')
+      .select('checks')
+      .where('monitor_id', '=', 'web')
+      .execute();
+    expect(days.reduce((sum, d) => sum + d.checks, 0)).toBe(3);
+  });
+
   it('notifies after the threshold, opens and resolves an automatic incident', async () => {
     const t = Date.now();
     await record('web', 'up', t);

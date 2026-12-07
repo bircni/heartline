@@ -55,6 +55,30 @@ const incident = async (cookie: string, body: Record<string, unknown>) =>
     })
   ).json();
 
+/** Outbox rows for the prune test. */
+const delivery = (id: string, status: 'pending' | 'sent' | 'failed', at: number) => ({
+  id,
+  kind: 'confirm' as const,
+  event_id: null,
+  subscriber_id: 'gone',
+  dedupe: id,
+  status,
+  attempts: 0,
+  next_attempt_at: at,
+  locked_until: null,
+  sent_at: null,
+  error: null,
+  created_at: at,
+});
+const event = (id: string, at: number, expandedAt: number | null) => ({
+  id,
+  type: 'incident',
+  dedupe_key: null,
+  payload: '{}',
+  created_at: at,
+  expanded_at: expandedAt,
+});
+
 describe('subscribers', () => {
   it('sign up with double opt-in and manage their choices', async () => {
     h = await harness(yaml());
@@ -258,6 +282,31 @@ describe('subscribers', () => {
       json: { token: linkToken('x@example.com', '/subscriptions/confirm') },
     });
     expect(confirm.status).toBe(200);
+  });
+
+  it('forget sent mails and handled events after 30 days, but not pending ones', async () => {
+    h = await harness(yaml());
+    const db = h.runtime.db.kysely;
+    const now = Date.now();
+    const old = now - 31 * 86_400_000;
+    await db
+      .insertInto('subscriber_deliveries')
+      .values([
+        delivery('old-sent', 'sent', old),
+        delivery('old-failed', 'failed', old),
+        delivery('old-pending', 'pending', old),
+        delivery('new-sent', 'sent', now),
+      ])
+      .execute();
+    await db
+      .insertInto('subscriber_events')
+      .values([event('old', old, old), event('waiting', old, null), event('new', now, now)])
+      .execute();
+    await h.runtime.subscribers.prune(30, now);
+    const ids = async (table: 'subscriber_deliveries' | 'subscriber_events') =>
+      (await db.selectFrom(table).select('id').orderBy('id').execute()).map((r) => r.id);
+    expect(await ids('subscriber_deliveries')).toEqual(['new-sent', 'old-pending']);
+    expect(await ids('subscriber_events')).toEqual(['new', 'waiting']);
   });
 
   it('are listed and removed by admins', async () => {
