@@ -79,6 +79,16 @@ that are exploited in the wild, and release pages (Gitea/Forgejo, GitHub with an
 `GITHUB_TOKEN`, or any URL) for the latest version. A source that is down leaves the last known data in place; a service
 with no data shows `unknown`. `HEARTLINE_OFFLINE=1` disables all lookups.
 
+```yaml
+software:
+  enabled: true # false: no version probes and no lookups at all
+  refreshEvery: 6h # advisories and releases
+  kevRefreshEvery: 24h # the CISA KEV catalog
+  sources: { osv: true, nvd: auto, endoflife: true, kev: true, releases: true } # nvd auto: on with an API key
+  # nvdApiKey: '${MY_NVD_KEY}'       # instead of the NVD_API_KEY variable
+  # githubToken: '${MY_GITHUB_TOKEN}' # instead of the GITHUB_TOKEN variable
+```
+
 **Urgency** is a score from 0 to 100 and a level: vulnerabilities add points by CVSS (9+ → 40,
 7+ → 25, 4+ → 12), +40 when listed in KEV, less when no fix exists yet; an end-of-life release cycle
 adds 30; being behind adds 4 per patch release (max 20) and 10 when a newer cycle exists. Levels:

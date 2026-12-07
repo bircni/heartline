@@ -21,6 +21,14 @@ retention:
 #   auth: { max: 10, window: 1m } # sign-in attempts per IP
 #   trustProxy: true # behind a reverse proxy or ingress
 
+# Any site may frame /embed and load the widget, badges and public read API; see docs/configuration.md.
+# embed:
+#   enabled: true
+#   frameAncestors: [https://intranet.example.com]
+
+# Visitors can sign up for e-mails, sent through the first email notifier; see docs/subscribers.md.
+# subscribers: { enabled: true }
+
 groups:
   - name: Code
     description: Git hosting and CI # tooltip next to the group name
@@ -125,6 +133,9 @@ notifications:
   incidents: true
   reminderEvery: 1h
   security: true # new vulnerabilities, urgency rising to high/critical, version changes
+  maintenance: true # maintenance scheduled, reminders, starts, ends and updates
+
+# maintenance: { reminderBefore: 1h }
 
 # Vulnerability and release data (all sources are free; NVD is faster with NVD_API_KEY).
 software:

@@ -2,7 +2,9 @@
 
 Everything lives in one `status.yaml`; `${VAR}` and `${VAR:-default}` are read from the environment.
 Monitors defined there are read-only in the UI. The file reloads automatically, including ConfigMap
-updates. [`status.example.yaml`](../status.example.yaml) is a complete starting point.
+updates. [`status.example.yaml`](../status.example.yaml) is a complete starting point. The `auth` block
+(local accounts, seeded users, OIDC sign-in) is described in [auth.md](auth.md), `software` in
+[software.md](software.md) and `subscribers` in [subscribers.md](subscribers.md).
 
 ## Site
 
@@ -228,6 +230,48 @@ Visitors can subscribe to e-mails too; see [subscribers](subscribers.md).
 
 **Microsoft Teams**: in the channel, open _Workflows_ and pick _Post to a channel when a webhook request
 is received_. Use that URL as `webhookUrl`.
+
+## Embedding
+
+```yaml
+embed:
+  enabled: true # false: browsers on other sites cannot frame /embed or load the widget, badges, read API
+  frameAncestors: ['*'] # sites that may show /embed in a frame, e.g. [https://intranet.example.com]
+```
+
+By default any website can show your status. The admin page _Embed & badges_ has these snippets with
+your own address:
+
+```html
+<iframe
+  src="https://status.example.com/embed"
+  title="Status"
+  style="width:100%;height:160px;border:0"
+></iframe>
+<script type="module" src="https://status.example.com/widget.js" data-position="bottom-left"></script>
+```
+
+- **Status frame** (`/embed`): the current status, open incidents and running maintenance. `?theme=light`
+  or `?theme=dark` fixes its appearance. Only `/embed` may be framed, and only by the sites in
+  `frameAncestors` (CSP `frame-ancestors`); every other page refuses to be framed.
+- **Notice widget** (`widget.js`): a small box in a corner of your site while an incident is open or
+  maintenance is running, nothing otherwise. It reads `/api/v2/summary.json` every minute.
+  `data-position` is `bottom-left` or `bottom-right`, `data-theme` is `auto`, `light` or `dark`.
+- **Badges**: `/api/v1/badge/<id>.svg` shows a service's uptime over the last 30 days (`?days=` for
+  another range); `?kind=version` shows its running version where visitors may see versions
+  (`site.showVersions`).
+
+So that other sites can load them, the widget, badges, feeds and the public read API (`/api/v2/…`, and
+site, overview, services, incidents and maintenance under `/api/v1`) answer any origin with
+`Access-Control-Allow-Origin: *`, never with cookies. Admin, sign-in and MCP routes never do. With
+`enabled: false`, `/embed` cannot be framed and browsers on other sites cannot load the others. That only
+binds browsers: feed readers and image proxies, such as GitHub's for a badge in a README, fetch from their
+servers and still get them.
+
+On a private site (`site.public: false`) the read API, badges and feeds need a signed-in user or an API
+token. Browsers send the sign-in cookie with the frame and badges only on pages under the same domain (a
+frame on intranet.example.com showing status.example.com). On other sites the frame says the page is
+private and badges do not load; the widget never sends the cookie and shows nothing.
 
 ## Audit log
 

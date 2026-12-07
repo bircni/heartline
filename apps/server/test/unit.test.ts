@@ -1,11 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { formatDuration, monitorSpecSchema, parseDuration } from '@heartline/shared';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { effectiveScope, roleFromGroups } from '../src/auth/roles.ts';
 import { evaluateResponse } from '../src/checks/http.ts';
 import { parsePingOutput } from '../src/checks/network.ts';
 import { interpretPluginOutput } from '../src/checks/plugins.ts';
 import { ConfigError, interpolateEnv, parseConfig } from '../src/config/load.ts';
-import { oidcProviderSchema } from '../src/config/schema.ts';
+import { configSchema, oidcProviderSchema } from '../src/config/schema.ts';
 import { render, teamsPayload } from '../src/notify/index.ts';
 import { occurrence } from '../src/services/maintenance.ts';
 import { dayState, uptimeOf } from '../src/services/queries.ts';
@@ -76,6 +79,29 @@ describe('config', () => {
     expect(monitorSpecSchema.safeParse({ id: 'Bad Id', name: 'x', type: 'icmp', host: 'h' }).success).toBe(
       false,
     );
+  });
+
+  it('names every option in the docs', () => {
+    const docs = ['configuration', 'software', 'subscribers', 'auth']
+      .map((name) =>
+        readFileSync(fileURLToPath(new URL(`../../../docs/${name}.md`, import.meta.url)), 'utf8'),
+      )
+      .join('\n');
+    // Every key of the settings blocks is named somewhere; lists (groups, notifiers, …) are shown by example.
+    // Best effort: only the key's own name is looked for, so a new key called enabled, max or window passes.
+    const options = (schema: z.ZodType, path: string): string[] => {
+      if (schema instanceof z.ZodDefault || schema instanceof z.ZodOptional)
+        return options(schema.unwrap() as z.ZodType, path);
+      if (!(schema instanceof z.ZodObject)) return [];
+      return Object.entries(schema.shape).flatMap(([key, value]) => {
+        const option = path ? `${path}.${key}` : key;
+        return [option, ...options(value as z.ZodType, option)];
+      });
+    };
+    const missing = options(configSchema, '').filter(
+      (option) => !new RegExp(`\\b${option.split('.').at(-1)}\\b`).test(docs),
+    );
+    expect(missing).toEqual([]);
   });
 });
 

@@ -19,9 +19,13 @@ Public (or for any signed-in user when `site.public: false`):
   a full page sends `X-Next-Cursor`, pass it as `before` for the next one. `GET /api/v1/incidents/:id`,
   `GET /api/v1/maintenance?state=active|upcoming|past`, `GET /api/v1/maintenance/:id`
 - `GET /api/v1/report.csv?days=90`, `GET /api/v1/services/:id/report.csv` (both also take `to`)
-- `GET /api/v1/badge/:id.svg` (`?kind=version` for a version badge), `GET /api/v1/incidents.atom`,
-  `GET /api/v1/incidents.rss` (incidents and maintenance)
+- `GET /api/v1/badge/:id.svg` (uptime over `?days=30`, `?kind=version` for a version badge),
+  `GET /api/v1/incidents.atom`, `GET /api/v1/incidents.rss` (incidents and maintenance)
 - `POST /api/v1/subscribers` (e-mail sign-up, see [subscribers](subscribers.md))
+
+Other websites may read site, overview, services, incidents, maintenance, badges, feeds and the status API v2
+(`Access-Control-Allow-Origin: *`, no cookies) unless `embed.enabled` is false; see
+[embedding](configuration.md#embedding).
 
 Status API v2 (same gate as the public routes): `GET /api/v2/summary.json`, `status.json`,
 `components.json`, `incidents.json`, `incidents/unresolved.json`, `scheduled-maintenances.json`,

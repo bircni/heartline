@@ -20,14 +20,15 @@ MCP server for you. One container, one YAML file.
 **For your visitors**
 
 - 📈 **Uptime at a glance**: a graph per service over 7, 30, 90 days or any date range, with outages in red and degraded time in amber. A timeline view shows one bar per day instead.
-- 📣 **Incidents and maintenance**: open incidents on top, a history with every update, scheduled windows, an RSS feed and CSV reports.
+- 📣 **Incidents and maintenance**: open incidents on top, a history with every update, scheduled windows, e-mail subscriptions, Atom and RSS feeds and CSV reports.
+- 🧩 **On other sites**: a notice widget, a status frame and uptime badges, plus a status API in the common status page format.
 - 🎨 **Five colour themes**, dark and light, on desktop and phone.
 
 **For you**
 
-- 🩺 **Pull-based checks**: HTTP, TCP, DNS, TLS certificates, ICMP and exec **plugins** for anything else (backup age, queue length, a scripted login). Your services are never modified.
+- 🩺 **Pull-based checks**: HTTP, TCP, DNS, TLS certificates, ICMP and exec **plugins** for anything else (backup age, queue length, a scripted login). Your services are never modified. Cron jobs, backups and Alertmanager can **push** instead.
 - 🌐 **Third-party services**: follow Atlassian, GitHub, Google Workspace, Slack, Azure or your Microsoft 365 tenant from their own status pages, shown apart from your services and linked to them with `dependsOn`.
-- 🛠️ **One sidebar for everything** once you sign in: incidents, monitors, maintenance, notifications, API tokens and users, next to every service.
+- 🛠️ **One sidebar for everything** once you sign in: incidents, monitors, maintenance, notifications, subscribers, API tokens, users and the audit log, next to every service.
 - 🔔 **Alerts** to Microsoft Teams, e-mail and webhooks, with recovery notices and reminders.
 - 🛡️ **Software inventory**: the running version of every service, the latest release, end of life and known vulnerabilities (OSV.dev, NVD, CISA KEV), scored from none to critical.
 - 🔑 **Sign-in** with local accounts or Gitea / any OIDC provider, roles from groups, scoped API tokens.
@@ -80,7 +81,8 @@ auth:
     - { email: you@example.com, name: You, password: '${ADMIN_PASSWORD}', role: admin }
 ```
 
-[`status.example.yaml`](status.example.yaml) shows every option.
+[`status.example.yaml`](status.example.yaml) is a longer example; [docs/configuration.md](docs/configuration.md)
+and the pages it links describe every option.
 
 ### Kubernetes
 
@@ -104,15 +106,15 @@ The client signs in through heartline (Gitea or a local account) and gets at mos
 
 ## Documentation
 
-| Topic                                                     | What's inside                                                             |
-| --------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [Configuration](docs/configuration.md)                    | `status.yaml`: site, monitors and their check types, notifiers, env vars  |
-| [Software versions and vulnerabilities](docs/software.md) | Version probes, release sources, data sources, urgency scoring, privacy   |
-| [Subscribers](docs/subscribers.md)                        | E-mail sign-up, double opt-in, what is sent, feeds                        |
-| [Sign-in, roles and MCP](docs/auth.md)                    | Local accounts, Gitea/OIDC with role mapping, MCP tools by scope          |
-| [HTTP API](docs/api.md)                                   | Public, software and admin routes; OpenAPI at `/api/v1/openapi.json`      |
-| [Plugins](plugins/README.md)                              | Write a check in any language: exit code, JSON line, arguments            |
-| [Development and releasing](docs/development.md)          | Local setup, tests, project layout, cutting a release with `pnpm release` |
+| Topic                                                     | What's inside                                                                       |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [Configuration](docs/configuration.md)                    | `status.yaml`: site, monitors and their check types, notifiers, embedding, env vars |
+| [Software versions and vulnerabilities](docs/software.md) | Version probes, release sources, data sources, urgency scoring, privacy             |
+| [Subscribers](docs/subscribers.md)                        | E-mail sign-up, double opt-in, what is sent, feeds                                  |
+| [Sign-in, roles and MCP](docs/auth.md)                    | Local accounts, Gitea/OIDC with role mapping, MCP tools by scope                    |
+| [HTTP API](docs/api.md)                                   | Public, software and admin routes; OpenAPI at `/api/v1/openapi.json`                |
+| [Plugins](plugins/README.md)                              | Write a check in any language: exit code, JSON line, arguments                      |
+| [Development and releasing](docs/development.md)          | Local setup, tests, project layout, cutting a release with `pnpm release`           |
 
 ## Development
 
