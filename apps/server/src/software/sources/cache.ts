@@ -84,6 +84,10 @@ export interface SourceOpts {
   userAgent: string;
   signal?: AbortSignal;
   now?: () => number;
+  /** Successful entries older than this are fetched again, even when their own TTL has not run out. */
+  maxAgeMs?: number;
+  /** A manual refresh: entries fetched before `now` are fetched again (with their ETag), later ones are served. */
+  revalidate?: boolean;
 }
 
 export interface Cached<T> {
@@ -96,10 +100,15 @@ export interface Cached<T> {
 const NEGATIVE_TTL = 15 * 60_000;
 const TIMEOUT = 15_000;
 
+/** Due again before its TTL: older than `maxAgeMs`, or fetched before a revalidating refresh started. */
+const outdated = (c: IntelCacheTable, now: number, opts: SourceOpts): boolean =>
+  (opts.revalidate === true && c.fetched_at < now) ||
+  (c.status === 'ok' && opts.maxAgeMs !== undefined && c.fetched_at + opts.maxAgeMs <= now);
+
 /**
  * Fetches `url` through the persistent cache: fresh entries are served without a request, expired
- * ones are revalidated with `If-None-Match`, failures serve the stale copy and are negative-cached for
- * 15 minutes. Throws `SourceUnavailable` when the source fails and nothing is cached.
+ * (or outdated) ones are revalidated with `If-None-Match`, failures serve the stale copy and are
+ * negative-cached for 15 minutes. Throws `SourceUnavailable` when the source fails and nothing is cached.
  */
 export async function fetchCached<T>(
   key: string,
@@ -111,7 +120,7 @@ export async function fetchCached<T>(
 ): Promise<Cached<T>> {
   const now = opts.now?.() ?? Date.now();
   const cached = await opts.cache.get(key);
-  if (cached && cached.expires_at > now) {
+  if (cached && cached.expires_at > now && !outdated(cached, now, opts)) {
     if (cached.status === 'ok') return { data: parse(cached.body), stale: false, fromCache: true };
     throw new SourceUnavailable(cached.error ?? 'source unavailable (cached failure)');
   }

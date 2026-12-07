@@ -939,8 +939,9 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
         if (!id) return ok(await app.software.refreshAll(true), 'Refresh finished.');
         const m = await app.monitors.requireFresh(id);
         if (!m.spec.software) return fail(`service "${id}" has no software block`);
-        await app.software.probeNow(m);
-        return ok(await app.software.refreshMonitor(id, true), 'Refreshed.');
+        const now = Date.now();
+        await app.software.probeNow(m, now);
+        return ok(await app.software.refreshMonitor(id, true, now), 'Refreshed.');
       }),
   );
 

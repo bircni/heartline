@@ -80,14 +80,18 @@ ignored, tags with another prefix such as `helm-chart/` are skipped). The releas
 the status page, the admin area and the notifications. Software without an advisory source (private
 code) is scored by releases behind and end-of-life only and says so in its reasons.
 
-**Data sources** (all free, all optional, all cached in the database and refreshed every
-`software.refreshEvery`, default 6h): [OSV.dev](https://osv.dev) for advisories by package and version,
-[NVD](https://nvd.nist.gov) by CPE (enabled automatically when `NVD_API_KEY` is set, or `sources.nvd: true`),
-[endoflife.date](https://endoflife.date) for the latest release, the running release cycle and its end
-of life, [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) for vulnerabilities
-that are exploited in the wild, and release pages (Gitea/Forgejo, GitHub with an optional
-`GITHUB_TOKEN`, or any URL) for the latest version. A source that is down leaves the last known data in place; a service
-with no data shows `unknown`. `HEARTLINE_OFFLINE=1` disables all lookups.
+**Data sources** (all free, all optional, all cached in the database): [OSV.dev](https://osv.dev) for
+advisories by package and version, [NVD](https://nvd.nist.gov) by CPE (enabled automatically when
+`NVD_API_KEY` is set, or `sources.nvd: true`), [endoflife.date](https://endoflife.date) for the latest
+release, the running release cycle and its end of life,
+[CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) for vulnerabilities that are
+exploited in the wild, and release pages (Gitea/Forgejo, GitHub with an optional `GITHUB_TOKEN`, or any
+URL) for the latest version. Each source is asked again every `software.refreshEvery` (default 6h, at
+least 15 minutes), the KEV list every `software.kevRefreshEvery` (default 24h). _Refresh_ in the admin
+area and the MCP `refresh_software` tool ask every source except the KEV list again right away (with
+`If-None-Match` where the source sends an ETag), which counts against their rate limits. A source that
+is down leaves the last known data in place; a service with no data shows `unknown`.
+`HEARTLINE_OFFLINE=1` disables all lookups.
 
 ```yaml
 software:

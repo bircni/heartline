@@ -54,6 +54,8 @@ export interface SoftwareDeps {
 const LAST_REFRESH_KEY = 'meta:last-refresh';
 const TICK_MS = 60_000;
 const PROBE_CONCURRENCY = 4;
+/** A very short refreshEvery must not turn every tick into a round of upstream requests. */
+const MIN_SOURCE_AGE_MS = 15 * 60_000;
 
 interface Product {
   entry: CatalogEntry | undefined;
@@ -402,7 +404,7 @@ export class SoftwareService {
       }
     }
     if (changed || first) {
-      await this.refreshMonitor(monitorId, true, at).catch((e) =>
+      await this.refreshMonitor(monitorId, true, at, false).catch((e) =>
         log.warn('intel refresh after version change failed', { service: monitorId, error: e }),
       );
     }
@@ -438,8 +440,16 @@ export class SoftwareService {
     return { refreshed, errors };
   }
 
-  /** Refreshes release and vulnerability data for one monitor and returns the detail. */
-  async refreshMonitor(monitorId: string, force = false, now = Date.now()): Promise<SoftwareDetail> {
+  /**
+   * Refreshes release and vulnerability data for one monitor and returns the detail. `force` skips the
+   * refreshEvery check; `revalidate` (a manual refresh) also asks every source again instead of its cache.
+   */
+  async refreshMonitor(
+    monitorId: string,
+    force = false,
+    now = Date.now(),
+    revalidate = force,
+  ): Promise<SoftwareDetail> {
     const monitor = this.#monitors.require(monitorId);
     if (!monitor.spec.software) throw new NotFoundError(`service "${monitorId}" has no software block`);
     if (this.#refreshing.has(monitorId)) {
@@ -452,7 +462,7 @@ export class SoftwareService {
       const row = await this.#row(monitorId);
       if (!row) throw new NotFoundError(`service "${monitorId}" not found`);
       if (force || !row.intel_refreshed_at || row.intel_refreshed_at + this.settings.refreshEveryMs <= now)
-        await this.#track(this.#refreshIntel(monitor, row, now));
+        await this.#track(this.#refreshIntel(monitor, row, now, revalidate));
       return (await this.detail(monitorId)) as SoftwareDetail;
     } finally {
       this.#refreshing.delete(monitorId);
@@ -467,8 +477,21 @@ export class SoftwareService {
       .executeTakeFirst();
   }
 
-  async #refreshIntel(monitor: LoadedMonitor, row: MonitorSoftwareRow, now: number): Promise<void> {
+  async #refreshIntel(
+    monitor: LoadedMonitor,
+    row: MonitorSoftwareRow,
+    now: number,
+    revalidate: boolean,
+  ): Promise<void> {
     const product = this.#product(monitor) as Product;
+    // Cached source data is used for at most refreshEvery. Entries are stamped with this pass's time, so a
+    // revalidating refresh of many services asks each URL once.
+    const sourceOpts = (gate: RateGate): SourceOpts => ({
+      ...this.#sourceOpts(gate),
+      now: () => now,
+      maxAgeMs: Math.max(this.settings.refreshEveryMs, MIN_SOURCE_AGE_MS),
+      revalidate,
+    });
     const version = row.version;
     const errors: string[] = [];
     const s = this.settings;
@@ -488,9 +511,7 @@ export class SoftwareService {
       let eolLatest: string | null = null;
       if (s.sources.endoflife && product.endoflife) {
         try {
-          const cycles = await new EndoflifeClient(this.#sourceOpts(this.#gates.eol)).product(
-            product.endoflife,
-          );
+          const cycles = await new EndoflifeClient(sourceOpts(this.#gates.eol)).product(product.endoflife);
           const resolved = resolveCycle(cycles, version);
           eolLatest = resolved.latest;
           latest = resolved.latest;
@@ -509,7 +530,7 @@ export class SoftwareService {
       if (s.sources.releases && product.releases && (explicit || eolLatest === null)) {
         try {
           const rel: LatestRelease | null = await new ReleasesClient(
-            this.#sourceOpts(this.#gates.releases),
+            sourceOpts(this.#gates.releases),
             s.githubToken,
           ).latest(product.releases);
           if (rel) {
@@ -538,7 +559,7 @@ export class SoftwareService {
           // A configured package is used as written; Go modules from the catalog follow the major version.
           const pkg = monitor.spec.software?.osv ?? osvPackageFor(product.osv, version);
           try {
-            const found = await new OsvClient(this.#sourceOpts(this.#gates.osv)).query(pkg, version);
+            const found = await new OsvClient(sourceOpts(this.#gates.osv)).query(pkg, version);
             for (const v of found) {
               const range = matchedRange(v, version);
               if (range) osvHits.push({ v, range, fixedIn: fixedAfter(v, version) ?? range.fixed });
@@ -551,7 +572,7 @@ export class SoftwareService {
         if (s.sources.nvd && product.cpe) {
           anySource = true;
           try {
-            const found = await new NvdClient(this.#sourceOpts(this.#gates.nvd), s.nvdApiKey).byCpe(
+            const found = await new NvdClient(sourceOpts(this.#gates.nvd), s.nvdApiKey).byCpe(
               product.cpe,
               version,
             );

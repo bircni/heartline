@@ -13,7 +13,7 @@ const fixture = (name: string) =>
   readFileSync(fileURLToPath(new URL(`./fixtures/intel/${name}`, import.meta.url)), 'utf8');
 
 /** Routes intel requests to fixtures; `fail` makes every source unreachable. */
-function intelFetch(state: { fail: boolean; calls: string[]; osv: unknown[] }) {
+function intelFetch(state: { fail: boolean; calls: string[]; osv: unknown[]; eol: string | null }) {
   return async (url: string | URL | Request, init?: RequestInit): Promise<Response | undefined> => {
     const u = new URL(String(url));
     if (u.hostname === 'api.github.com') {
@@ -35,7 +35,7 @@ function intelFetch(state: { fail: boolean; calls: string[]; osv: unknown[] }) {
     if (u.searchParams.get('cpeName')?.startsWith('cpe:2.3:a:minio:minio:2023-01-01t00-00-00z:'))
       return json(fixture('nvd-minio.json'));
     if (u.hostname === 'services.nvd.nist.gov') return json(fixture('nvd-gitea.json'));
-    if (u.hostname === 'endoflife.date') return json(fixture('eol-gitea.json'));
+    if (u.hostname === 'endoflife.date') return json(state.eol ?? fixture('eol-gitea.json'));
     return json(fixture('kev.json'));
   };
 }
@@ -64,11 +64,17 @@ auth:
 `;
 
 let h: Harness;
-const state = { fail: false, calls: [] as string[], osv: [] as unknown[] };
+const state = { fail: false, calls: [] as string[], osv: [] as unknown[], eol: null as string | null };
+/** The endoflife.date answer once Gitea 1.25 is out. */
+const EOL_1_25 = JSON.stringify([
+  { cycle: '1.25', releaseDate: '2025-11-20', eol: false, latest: '1.25.0' },
+  ...(JSON.parse(fixture('eol-gitea.json')) as unknown[]),
+]);
 beforeEach(async () => {
   state.fail = false;
   state.calls = [];
   state.osv = [];
+  state.eol = null;
   h = await harness(CONFIG(), { fetchImpl: intelFetch(state), env: { nvdApiKey: 'test-key' } });
 });
 afterEach(async () => {
@@ -370,6 +376,68 @@ describe('software inventory', () => {
       { package: { ecosystem: 'Go', name: 'github.com/traefik/traefik/v2' }, version: '2.11.0' },
       { package: { ecosystem: 'Go', name: 'github.com/mattermost/mattermost/server/v8' }, version: '10.5.0' },
     ]);
+  });
+
+  it('asks the sources again on a manual refresh, once per URL, but not after a version change', async () => {
+    const cookie = await h.login();
+    const refresh = async () =>
+      (await (
+        await h.request('/api/v1/admin/monitors/git/software/refresh', { method: 'POST', cookie })
+      ).json()) as SoftwareDetail;
+    expect((await refresh()).latest).toBe('1.24.6');
+    state.eol = EOL_1_25;
+    expect((await refresh()).latest).toBe('1.25.0');
+
+    const twin = await h.request('/api/v1/admin/monitors', {
+      method: 'POST',
+      cookie,
+      json: {
+        group: 'Code',
+        spec: {
+          id: 'git2',
+          name: 'Gitea 2',
+          type: 'http',
+          url: 'http://127.0.0.1:1/',
+          software: { product: 'gitea', version: { static: '1.22.0' } },
+        },
+      },
+    });
+    expect(twin.status).toBe(201);
+    await h.runtime.software.probeNow(h.runtime.monitors.require('git2'));
+    state.calls = [];
+    await h.runtime.software.refreshAll(true);
+    expect(state.calls.filter((c) => c === 'endoflife.date/api/gitea.json')).toHaveLength(1);
+
+    state.calls = [];
+    await h.runtime.software.observeVersion('git', '1.22.6', 'probe', null);
+    expect(state.calls).toContain('api.osv.dev/v1/query');
+    expect(state.calls).not.toContain('endoflife.date/api/gitea.json');
+  });
+
+  it('keeps source data no older than refreshEvery', async () => {
+    await h.close();
+    h = await harness(`${CONFIG()}software: { refreshEvery: 1h }\n`, {
+      fetchImpl: intelFetch(state),
+      env: { nvdApiKey: 'test-key' },
+    });
+    const t0 = Date.now();
+    await h.runtime.software.refreshAll(false, t0);
+    state.eol = EOL_1_25;
+    await h.runtime.software.refreshAll(false, t0 + 2 * 3_600_000);
+    const d = await h.runtime.software.detail('git');
+    expect(d?.latest).toBe('1.25.0');
+  });
+
+  it('keeps source data for 15 minutes however short refreshEvery is', async () => {
+    await h.close();
+    h = await harness(`${CONFIG()}software: { refreshEvery: 1m }\n`, {
+      fetchImpl: intelFetch(state),
+      env: { nvdApiKey: 'test-key' },
+    });
+    const t0 = Date.now();
+    await h.runtime.software.refreshAll(false, t0);
+    await h.runtime.software.refreshAll(false, t0 + 2 * 60_000);
+    expect(state.calls.filter((c) => c === 'endoflife.date/api/gitea.json')).toHaveLength(1);
   });
 
   it('rejects refreshes for services without a software block', async () => {

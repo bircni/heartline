@@ -218,8 +218,10 @@ export function adminRoutes(app: AppContext) {
   r.post('/monitors/:id/software/refresh', write, async (c) => {
     const m = await app.monitors.requireFresh(c.req.param('id'));
     if (!m.spec.software) throw new BadRequestError('this service has no software block');
-    await app.software.probeNow(m);
-    return c.json(await app.software.refreshMonitor(m.id, true));
+    // One timestamp: what the probe's own refresh just fetched is not fetched a second time.
+    const now = Date.now();
+    await app.software.probeNow(m, now);
+    return c.json(await app.software.refreshMonitor(m.id, true, now));
   });
 
   // Groups
