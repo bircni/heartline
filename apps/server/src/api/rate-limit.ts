@@ -79,8 +79,19 @@ export interface RateStore {
 /** Per-process counters: cheap, but each replica counts on its own. */
 export class MemoryRateStore implements RateStore {
   readonly #hits = new Map<string, { start: number; count: number }>();
+  #window = 0;
+
+  get size(): number {
+    return this.#hits.size;
+  }
 
   async hit(key: string, windowStart: number): Promise<number> {
+    // Housekeeping runs on the leader only, so every replica forgets finished windows when a new one starts.
+    // That assumes one window length for every bucket kept here; today that is the `public` one.
+    if (windowStart > this.#window) {
+      this.#window = windowStart;
+      await this.prune(windowStart);
+    }
     const cur = this.#hits.get(key);
     const next =
       cur && cur.start === windowStart

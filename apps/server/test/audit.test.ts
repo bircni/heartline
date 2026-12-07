@@ -1,6 +1,6 @@
 import type { AuditEntryDto } from '@heartline/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RateLimiter, rateKey } from '../src/api/rate-limit.ts';
+import { MemoryRateStore, RateLimiter, rateKey } from '../src/api/rate-limit.ts';
 import { openDb } from '../src/db/index.ts';
 import { migrate } from '../src/db/migrations.ts';
 import { redact } from '../src/services/audit.ts';
@@ -261,5 +261,14 @@ describe('rate limiting', () => {
     await a.prune(60_000, t + 10 * 60_000);
     expect(await db.kysely.selectFrom('rate_limits').selectAll().execute()).toEqual([]);
     await db.close();
+  });
+
+  it('forgets finished in-memory windows on every replica, not only with housekeeping on the leader', async () => {
+    const store = new MemoryRateStore();
+    await store.hit('public:192.0.2.1', 0);
+    await store.hit('public:192.0.2.2', 0);
+    expect(store.size).toBe(2);
+    await store.hit('public:192.0.2.3', 60_000);
+    expect(store.size).toBe(1);
   });
 });
