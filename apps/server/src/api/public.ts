@@ -75,14 +75,14 @@ async function feedItems(app: AppContext): Promise<FeedItem[]> {
   }));
   const maintenance = app.maintenance
     .list()
-    .toSorted((a, b) => (b.updates[0]?.createdAt ?? b.startsAt) - (a.updates[0]?.createdAt ?? a.startsAt))
+    .toSorted((a, b) => (b.updates[0]?.createdAt ?? b.createdAt) - (a.updates[0]?.createdAt ?? a.createdAt))
     .slice(0, 20)
     .map((m): FeedItem => ({
       id: m.id,
       title: `Maintenance: ${m.title} (${statusWord(m.status)})`,
       url: `${base}/maintenance/${m.id}`,
-      published: m.startsAt,
-      updated: m.updates[0]?.createdAt ?? m.startsAt,
+      published: m.createdAt,
+      updated: m.updates[0]?.createdAt ?? m.createdAt,
       html:
         `<p>${new Date(m.nextStartsAt ?? m.startsAt).toUTCString()} – ${new Date(m.nextEndsAt ?? m.endsAt).toUTCString()}</p>` +
         (m.description ? renderMarkdown(m.description) : '') +

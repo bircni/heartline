@@ -48,6 +48,7 @@ interface Window {
   completedAt: number | null;
   /** The occurrences of a recurring window; null for one-off windows and for stored rules that cannot run. */
   schedule: Schedule | null;
+  createdAt: number;
 }
 
 /** Rules repeating more often than hourly would make lookups walk through thousands of occurrences. */
@@ -415,6 +416,7 @@ export class MaintenanceService {
       schedule: r.recurrence
         ? this.#schedule(r.id, r.title, r.starts_at, r.ends_at, r.recurrence, schedules)
         : null,
+      createdAt: r.created_at,
     }));
     this.#schedules = schedules;
     this.#updates = updates.map((u) => ({
@@ -540,6 +542,7 @@ export class MaintenanceService {
         .slice(0, w.recurrence ? 10 : undefined)
         .map(({ maintenanceId: _m, ...u }) => u),
       services,
+      createdAt: w.createdAt,
     };
   }
 

@@ -355,6 +355,8 @@ export interface Maintenance {
   /** Newest first; recurring windows have automatic updates per occurrence only. */
   updates: MaintenanceUpdateDto[];
   services: ServiceRef[];
+  /** When the window was scheduled. */
+  createdAt: number;
 }
 
 export interface Me {

@@ -244,6 +244,7 @@ const schemas: Record<string, Schema> = {
       }),
     ),
     services: arr(ref('ServiceRef')),
+    createdAt: ts(),
   }),
   MaintenanceUpdateCreate: jsonSchema(maintenanceUpdateCreateSchema),
   Overview: obj({

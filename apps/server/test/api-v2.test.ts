@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 // The existing third-party provider monitor reads pages in this format.
 import { evaluateStatuspage as readAsProvider } from '../src/checks/provider.ts';
-import { pageStatus } from '../src/v2/map.ts';
-import { ADMIN, type Harness, harness } from './helpers.ts';
+import type { Maintenance } from '@heartline/shared';
+import { maintenance as v2Maintenance, pageStatus } from '../src/v2/map.ts';
+import { ADMIN, BASE, type Harness, harness } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -161,6 +162,67 @@ describe('status API v2', () => {
     expect((await get('components.json')).components.find((c: { id: string }) => c.id === 'api').status).toBe(
       'degraded_performance',
     );
+  });
+
+  it('dates nothing in the future, and gives an occurrence only its own updates', async () => {
+    const { cookie } = await setup();
+    const MIN = 60_000;
+    const day = 24 * 60 * MIN;
+    const now = Date.now();
+    await h!.request('/api/v1/admin/maintenance', {
+      method: 'POST',
+      cookie,
+      json: {
+        title: 'Next week',
+        startsAt: new Date(now + 7 * day).toISOString(),
+        endsAt: new Date(now + 7 * day + 60 * MIN).toISOString(),
+        notify: false,
+      },
+    });
+    const status = await get('status.json');
+    const windows = (await get('scheduled-maintenances.json')).scheduled_maintenances;
+    const atom = await (await h!.request('/api/v1/incidents.atom')).text();
+    const rss = await (await h!.request('/api/v1/incidents.rss')).text();
+    const at = Date.now();
+    const times = [
+      status.page.updated_at,
+      windows[0].created_at,
+      windows[0].updated_at,
+      ...[...atom.matchAll(/<(?:updated|published)>([^<]+)</g)].map((m) => m[1]),
+      ...[...rss.matchAll(/<pubDate>([^<]+)</g)].map((m) => m[1]),
+    ];
+    expect(times).toHaveLength(7);
+    expect(times.filter((t) => Date.parse(t) > at)).toEqual([]);
+
+    const m = h!.runtime.maintenance;
+    const first = Math.ceil(now / day) * day + 2 * 60 * MIN;
+    const w: Maintenance = await (
+      await h!.request('/api/v1/admin/maintenance', {
+        method: 'POST',
+        cookie,
+        json: {
+          title: 'Nightly',
+          startsAt: new Date(first).toISOString(),
+          endsAt: new Date(first + 30 * MIN).toISOString(),
+          recurrence: 'FREQ=DAILY',
+          notify: false,
+        },
+      })
+    ).json();
+    await m.tick(first + MIN);
+    await m.tick(first + 31 * MIN);
+    await m.tick(first + day + MIN);
+    const running = v2Maintenance(m.get(w.id, first + day + 10 * MIN), 'p', BASE, new Map());
+    expect(running.incident_updates.map((u) => u.status)).toEqual(['in_progress']);
+    await m.tick(first + day + 31 * MIN);
+    const next = v2Maintenance(m.get(w.id, first + day + 40 * MIN), 'p', BASE, new Map());
+    expect(next).toMatchObject({
+      id: `${w.id}.${first + 2 * day}`,
+      status: 'scheduled',
+      incident_updates: [],
+    });
+    expect(Date.parse(next.created_at)).toBeLessThanOrEqual(Date.now());
+    expect(Date.parse(next.updated_at)).toBeLessThanOrEqual(Date.now());
   });
 
   it('can be read by status page clients, such as the heartline provider monitor', async () => {

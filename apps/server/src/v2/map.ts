@@ -271,13 +271,15 @@ export function maintenance(
   const start = m.nextStartsAt ?? m.startsAt;
   const end = m.nextEndsAt ?? m.endsAt;
   const id = m.recurrence ? `${m.id}.${start}` : m.id;
-  const created = m.updates.at(-1)?.createdAt ?? m.startsAt;
-  const updated = m.updates[0]?.createdAt ?? created;
+  // The updates of a recurring window are the series'; an occurrence has only those since it started.
+  const updates = m.recurrence ? m.updates.filter((u) => u.createdAt >= start) : m.updates;
+  const created = Math.min(m.createdAt, start);
+  const updated = updates[0]?.createdAt ?? m.createdAt;
   return {
     id,
     name: m.title,
     status: m.status,
-    created_at: iso(Math.min(created, start)),
+    created_at: iso(created),
     updated_at: iso(updated),
     monitoring_at: null,
     resolved_at: m.completedAt === null ? null : iso(m.completedAt),
@@ -286,7 +288,7 @@ export function maintenance(
     started_at: iso(m.startedAt ?? start),
     page_id: pageId,
     incident_updates: [
-      ...m.updates.map((u) => ({
+      ...updates.map((u) => ({
         id: u.id,
         status: u.status,
         body: u.message,
@@ -307,9 +309,9 @@ export function maintenance(
               status: 'scheduled',
               body: m.description,
               incident_id: id,
-              created_at: iso(Math.min(created, start)),
-              updated_at: iso(Math.min(created, start)),
-              display_at: iso(Math.min(created, start)),
+              created_at: iso(created),
+              updated_at: iso(created),
+              display_at: iso(created),
               affected_components: [],
               deliver_notifications: true,
               custom_tweet: null,
