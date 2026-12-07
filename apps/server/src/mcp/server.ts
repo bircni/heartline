@@ -541,13 +541,15 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     'delete_monitor',
     {
       title: 'Delete monitor',
-      description: 'Delete a UI-managed monitor and its history.',
+      description:
+        'Delete a UI-managed monitor, its history and the maintenance windows that cover only this monitor.',
       inputSchema: z.object({ id: z.string() }),
       annotations: { destructiveHint: true },
     },
     async ({ id }) =>
       guard('admin', async () => {
         const m = await app.monitors.remove(id);
+        await app.maintenance.reload();
         await audit({
           action: 'monitor.delete',
           entityType: 'monitor',

@@ -86,7 +86,27 @@ export async function purgeMonitorRows(
   await trx.deleteFrom('daily_rollups').where('monitor_id', '=', id).execute();
   await trx.deleteFrom('incident_services').where('monitor_id', '=', id).execute();
   await trx.deleteFrom('incident_update_components').where('monitor_id', '=', id).execute();
+  // A window without services covers every service, so one that only had this service goes with it.
+  const windows = await trx
+    .selectFrom('maintenance_services')
+    .select('maintenance_id')
+    .where('monitor_id', '=', id)
+    .execute();
   await trx.deleteFrom('maintenance_services').where('monitor_id', '=', id).execute();
+  if (windows.length) {
+    const ids = windows.map((w) => w.maintenance_id);
+    const kept = await trx
+      .selectFrom('maintenance_services')
+      .select('maintenance_id')
+      .where('maintenance_id', 'in', ids)
+      .execute();
+    const orphaned = ids.filter((m) => !kept.some((k) => k.maintenance_id === m));
+    if (orphaned.length) {
+      await trx.deleteFrom('maintenance_updates').where('maintenance_id', 'in', orphaned).execute();
+      await trx.deleteFrom('maintenance_occurrences').where('maintenance_id', 'in', orphaned).execute();
+      await trx.deleteFrom('maintenances').where('id', 'in', orphaned).execute();
+    }
+  }
   await trx.deleteFrom('monitor_software').where('monitor_id', '=', id).execute();
   await trx.deleteFrom('monitor_software_history').where('monitor_id', '=', id).execute();
   await trx.deleteFrom('monitor_vulnerabilities').where('monitor_id', '=', id).execute();

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDb } from '../src/db/index.ts';
 import { migrate, migrateTo } from '../src/db/migrations.ts';
 import { MaintenanceService } from '../src/services/maintenance.ts';
-import { type Harness, harness } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -185,6 +185,54 @@ describe('maintenance lifecycle', () => {
     await m.reload(now + HOUR + MIN);
     expect(m.get(w.id, now + HOUR + MIN).updates.map((u) => u.status)).toEqual(['completed', 'in_progress']);
     expect(sentTitles()).toEqual(['Maintenance started: Twice', 'Maintenance completed: Twice']);
+  });
+});
+
+describe('maintenance scope', () => {
+  it('drops a window whose only service is deleted instead of widening it to every service', async () => {
+    const { req, m } = await setup();
+    const now = Date.now();
+    await req('/admin/monitors', 'POST', {
+      group: 'Legacy',
+      spec: { id: 'legacy', name: 'Legacy', type: 'icmp', host: 'h' },
+    });
+    const window = async (title: string, services: string[]) =>
+      (
+        (await (
+          await req('/admin/maintenance', 'POST', {
+            title,
+            startsAt: new Date(now - MIN).toISOString(),
+            endsAt: new Date(now + HOUR).toISOString(),
+            recurrence: 'FREQ=WEEKLY',
+            services,
+            notify: false,
+          })
+        ).json()) as Maintenance
+      ).id;
+    const alone = await window('Legacy only', ['legacy']);
+    const shared = await window('Legacy and API', ['legacy', 'api']);
+    expect(m.isActive('web')).toBe(false);
+
+    // Deleted in the UI.
+    expect((await req('/admin/monitors/legacy', 'DELETE')).status).toBe(204);
+    expect(m.isActive('web')).toBe(false);
+    expect(m.list().map((w) => w.id)).toEqual([shared]);
+    expect(m.get(shared).services.map((s) => s.id)).toEqual(['api']);
+    expect((await req(`/maintenance/${alone}`)).status).toBe(404);
+
+    // Dropped from status.yaml: the window keeps it while its history is kept, so it can come back.
+    const { parseConfig } = await import('../src/config/load.ts');
+    await h!.runtime.applyConfig(parseConfig(BASE_CONFIG.replace(/      - \{ id: api.*\n/, ''), {}));
+    expect(m.isActive('web')).toBe(false);
+    expect(m.get(shared).services).toEqual([{ id: 'api', name: 'API' }]);
+    // The purge after retention.rawDays deletes the window with that history.
+    await h!.runtime.start();
+    await h!.runtime.scheduler.housekeeping(Date.now() + 29 * 86_400_000);
+    expect(m.list().map((w) => w.id)).toEqual([shared]);
+    await h!.runtime.scheduler.housekeeping(Date.now() + 31 * 86_400_000);
+    expect(m.isActive('web')).toBe(false);
+    expect(m.list()).toEqual([]);
+    expect((await req(`/maintenance/${shared}`)).status).toBe(404);
   });
 });
 

@@ -1197,7 +1197,8 @@ function MonitorPanel({
                 if (
                   await confirm({
                     title: `Delete ${monitor.name}?`,
-                    message: 'Its check history and uptime are deleted as well. This cannot be undone.',
+                    message:
+                      'Its check history, uptime and maintenance windows for it alone are deleted as well. This cannot be undone.',
                     confirm: 'Delete monitor',
                   })
                 )

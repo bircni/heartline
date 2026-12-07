@@ -99,7 +99,10 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
       name: 'removed monitors',
       run: async (now) => {
         const purged = await monitors.purgeRemoved(now - config.retention.rawDays * 86_400_000);
-        if (purged) log.info('deleted monitors removed from status.yaml', { monitors: purged });
+        if (!purged) return;
+        log.info('deleted monitors removed from status.yaml', { monitors: purged });
+        // Windows that covered only these monitors went with them.
+        await maintenance.reload();
       },
     },
     {

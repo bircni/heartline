@@ -972,7 +972,7 @@ const paths: Record<string, Record<string, Op>> = {
     },
     delete: {
       ...scope('admin'),
-      summary: 'Delete a UI-managed monitor and its history',
+      summary: 'Delete a UI-managed monitor, its history and the maintenance windows for it alone',
       tags: ['Monitors'],
       parameters: [pathId()],
       responses: { 204: E204, 409: { description: 'Managed in status.yaml' } },

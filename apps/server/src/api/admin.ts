@@ -187,6 +187,7 @@ export function adminRoutes(app: AppContext) {
   });
   r.delete('/monitors/:id', admin, async (c) => {
     const m = await app.monitors.remove(c.req.param('id'));
+    await app.maintenance.reload();
     await audit(c, {
       action: 'monitor.delete',
       entityType: 'monitor',
