@@ -67,6 +67,13 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env):
     log.warn('subscribers.confirmTtl is under 10m; a confirmation e-mail may arrive after its link expired', {
       confirmTtl: formatDuration(subscribers.confirmTtl),
     });
+  // Not rejected, as a short reminder works; `reminderEvery: 30` meant as minutes floods every notifier.
+  const { reminderEvery } = result.data.notifications;
+  if (reminderEvery > 0 && reminderEvery < 60_000)
+    log.warn(
+      'notifications.reminderEvery is under 1m, so an outage sends a reminder with nearly every check (a number without a unit is milliseconds)',
+      { reminderEvery: formatDuration(reminderEvery) },
+    );
   return result.data;
 }
 

@@ -168,6 +168,19 @@ groups:
     warn.mockRestore();
   });
 
+  it('warns about reminders that would go out with nearly every check', () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    expect(parseConfig('notifications: { reminderEvery: 30 }').notifications.reminderEvery).toBe(30);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('notifications.reminderEvery'), {
+      reminderEvery: '30ms',
+    });
+    warn.mockClear();
+    parseConfig('notifications: { reminderEvery: 30m }');
+    parseConfig('notifications: { reminderEvery: 0 }');
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('rejects an unknown time zone', () => {
     expect(() => parseConfig('site: { timezone: Europe/Berln }')).toThrow(/site\.timezone/);
     expect(parseConfig('site: { timezone: America/New_York }').site.timezone).toBe('America/New_York');

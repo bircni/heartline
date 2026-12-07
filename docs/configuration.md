@@ -245,6 +245,9 @@ notifiers:
 notifications: { recovery: true, incidents: true, reminderEvery: 1h, maintenance: true }
 ```
 
+`reminderEvery` repeats the down notification while an outage lasts; `0`, the default, turns it off.
+Under `1m` logs a warning, since a reminder then goes out with nearly every check.
+
 Visitors can subscribe to e-mails too; see [subscribers](subscribers.md).
 
 **Microsoft Teams**: in the channel, open _Workflows_ and pick _Post to a channel when a webhook request
