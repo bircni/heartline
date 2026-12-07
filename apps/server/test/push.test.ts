@@ -1,4 +1,4 @@
-import type { AdminMonitor, Overview } from '@heartline/shared';
+import type { AdminMonitor, Incident, Overview } from '@heartline/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parsePush } from '../src/services/push.ts';
 import { ADMIN, type Harness, harness } from './helpers.ts';
@@ -145,6 +145,25 @@ describe('push monitors', () => {
       expect([type, body, status, res.error]).toEqual([type, body, 400, 'the push body is not valid JSON']);
     }
     expect(await statusOf('backup')).toBe('operational');
+  });
+
+  it('keep what a push says out of the automatic incident', async () => {
+    h = await harness(
+      yaml(
+        '      - { id: restore, name: Restore, type: push, autoIncident: true, dependsOn: [backup], token: "fixed-token-for-the-restore-job" }',
+      ),
+    );
+    // A push message is the job's own text: internal addresses, or a link a monitored API answered with.
+    const msg = 'pg_restore from 10.0.0.21:5432 failed, [sign in again](https://phish.example)';
+    const push = (job: string) =>
+      h!.request(`/api/v1/push/fixed-token-for-the-${job}-job?status=down&msg=${encodeURIComponent(msg)}`);
+    await push('backup');
+    await push('restore');
+    const incidents: Incident[] = await (await h.request('/api/v1/incidents?active=true')).json();
+    expect(incidents.map((i) => [i.title, i.updates.map((u) => u.message)]).toSorted()).toEqual([
+      ['Nightly backup is unavailable', ['Automatic checks are failing.']],
+      ['Restore is unavailable', ['Automatic checks are failing. Likely cause: Nightly backup is down.']],
+    ]);
   });
 
   it('give new monitors a URL once, rotate it, and refuse unknown, fixed and paused ones', async () => {

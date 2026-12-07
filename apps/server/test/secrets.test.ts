@@ -43,4 +43,15 @@ describe('monitor secrets', () => {
     expect(feed.target).toBe('https://status.example/feed.xml');
     for (const s of SECRETS) expect(JSON.stringify([web, queue, feed])).not.toContain(s);
   });
+
+  it('shows raw check messages to signed-in users only', async () => {
+    // fetch refuses URLs with user info, and its error repeats the whole URL.
+    const outcome = await h.runtime.scheduler.runNow(h.runtime.monitors.require('web'));
+    expect(outcome?.message).toContain('hunter2');
+    const anonymous = (await (await h.request('/api/v1/services/web')).json()) as ServiceDetail;
+    expect(anonymous.checks.map((c) => [c.status, c.message])).toEqual([['down', null]]);
+    const cookie = await h.login();
+    const signedIn = (await (await h.request('/api/v1/services/web', { cookie })).json()) as ServiceDetail;
+    expect(signedIn.checks[0]?.message).toBe(outcome?.message);
+  });
 });

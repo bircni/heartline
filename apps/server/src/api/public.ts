@@ -15,7 +15,13 @@ import type { AppContext } from '../context.ts';
 import { APP_NAME, APP_VERSION } from '../util/pkg.ts';
 import { daysParam, intParam } from './errors.ts';
 import { rangeParams } from './range.ts';
-import { redactDetail, redactOverview, redactService, softwareVisibility } from './visibility.ts';
+import {
+  redactChecks,
+  redactDetail,
+  redactOverview,
+  redactService,
+  softwareVisibility,
+} from './visibility.ts';
 
 const BADGE_COLORS: Record<string, string> = {
   good: '#30a14e',
@@ -108,7 +114,8 @@ export function publicRoutes(app: AppContext) {
 
   r.get('/services/:id', async (c) => {
     const { days, end } = range(c, 30);
-    return c.json(redactService(await app.queries.detail(c.req.param('id'), days, end), vis(c)));
+    const v = vis(c);
+    return c.json(redactChecks(redactService(await app.queries.detail(c.req.param('id'), days, end), v), v));
   });
 
   // Software inventory: anonymous visitors never see vulnerability details, and nothing unless showVersions.

@@ -267,7 +267,7 @@ const schemas: Record<string, Schema> = {
     at: ts(),
     status: en(CHECK_STATUS),
     latencyMs: nullable(num()),
-    message: nullable(str()),
+    message: nullable(str({ description: 'Raw check output; null for anonymous visitors' })),
   }),
   LatencyPoint: obj({
     at: ts(),

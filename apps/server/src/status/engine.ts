@@ -275,7 +275,11 @@ export class StatusEngine {
     const firstCheck = from === 'unknown' && to === 'operational';
     const recovery = to === 'operational';
     const service = { id: monitor.id, name: monitor.name };
-    const message = bad ? withUpstream(outcome.message, await this.#upstreamOf(monitor)) : outcome.message;
+    const upstream = bad ? await this.#upstreamOf(monitor) : [];
+    const message = withUpstream(outcome.message, upstream);
+    // The check message is raw error text (internal addresses, upstream answers, plugin and push output):
+    // what anonymous visitors read gets the likely cause only.
+    const cause = withUpstream(null, upstream);
 
     if (
       !quiet &&
@@ -310,7 +314,7 @@ export class StatusEngine {
           {
             title: `${monitor.name} is unavailable`,
             status: 'investigating',
-            message: `Automatic checks are failing: ${message ?? 'no details'}.`,
+            message: cause ? `Automatic checks are failing. ${cause}` : 'Automatic checks are failing.',
             services: [{ id: monitor.id, status: 'down' }],
             notify: false,
           },

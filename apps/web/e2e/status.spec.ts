@@ -14,7 +14,9 @@ test('public overview shows services, day bars and details', async ({ page }) =>
   await row.click();
   await expect(page.getByRole('heading', { name: /Status API/ })).toBeVisible();
   await expect(page.getByText('Recent checks')).toBeVisible();
-  await expect(page.getByText('HTTP 200').first()).toBeVisible();
+  // Anonymous visitors see each check's status, not its raw message.
+  await expect(page.getByText('up: up', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('HTTP 200')).toHaveCount(0);
 });
 
 test('admin flow: monitor, incident and token', async ({ page }) => {

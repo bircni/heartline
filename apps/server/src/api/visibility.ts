@@ -53,6 +53,15 @@ export function redactService<T extends ServiceSummary | ServiceDetail>(s: T, vi
   return { ...s, software: redactSummary(s.software, vis) };
 }
 
+/**
+ * Check messages are raw error text (internal addresses, upstream responses, plugin output); anonymous
+ * visitors see each check's status only.
+ */
+export function redactChecks(d: ServiceDetail, vis: SoftwareVisibility): ServiceDetail {
+  if (vis === 'full') return d;
+  return { ...d, checks: d.checks.map((c) => ({ ...c, message: null })) };
+}
+
 export function redactOverview(o: Overview, vis: SoftwareVisibility): Overview {
   return {
     ...o,
