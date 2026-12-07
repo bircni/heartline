@@ -225,7 +225,9 @@ const schemas: Record<string, Schema> = {
     description: nullable(str()),
     startsAt: ts(),
     endsAt: ts(),
-    recurrence: nullable(str({ description: 'RFC 5545 RRULE' })),
+    recurrence: nullable(
+      str({ description: 'RFC 5545 RRULE in the site time zone, repeating at most hourly' }),
+    ),
     nextStartsAt: nullable(ts()),
     nextEndsAt: nullable(ts()),
     active: bool(),

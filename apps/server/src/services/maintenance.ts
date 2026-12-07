@@ -1,4 +1,5 @@
 import type { Maintenance, MaintenanceStatus, MaintenanceUpdateDto, ServiceRef } from '@heartline/shared';
+import { offsetMs, zonedToInstant } from '@heartline/shared';
 import type {
   maintenanceCreateSchema,
   maintenanceUpdateCreateSchema,
@@ -150,11 +151,18 @@ function checkReachable(rule: Rule): void {
   if (count < need) throw invalid('it has no occurrence within ten years of the start');
 }
 
+/** The wall-clock time of an instant in the zone, written as if it were UTC. */
+function wallClock(at: number, timeZone: string): number {
+  return at + offsetMs(at, timeZone);
+}
+
 /**
- * Parses a window's RRULE. Rules that cannot run throw a ValidationError: unknown or out-of-range parts,
- * more than 24 starts a day, or no occurrence within ten years of the start.
+ * Parses a window's RRULE. It runs on the wall clock of `timeZone`, so a window keeps its local time across
+ * daylight saving time and BYDAY means the local day: DTSTART is the start's local time written as UTC, and
+ * each result is local time to turn back into an instant. Rules that cannot run throw a ValidationError:
+ * unknown or out-of-range parts, more than 24 starts a day, or no occurrence within ten years.
  */
-export function parseRecurrence(startsAt: number, recurrence: string): Rule {
+export function parseRecurrence(startsAt: number, recurrence: string, timeZone = 'UTC'): Rule {
   let options: ReturnType<typeof RRule.parseString>;
   try {
     options = RRule.parseString(recurrence.replace(/^RRULE:/i, ''));
@@ -162,7 +170,7 @@ export function parseRecurrence(startsAt: number, recurrence: string): Rule {
     throw invalid(error instanceof TypeError ? 'it has an unknown value' : (error as Error).message);
   }
   if ('dtstart' in options || 'tzid' in options)
-    throw invalid("leave out DTSTART and TZID: the window's start is used");
+    throw invalid("leave out DTSTART and TZID: the window's start and the site's time zone are used");
   for (const [key, value] of Object.entries(options)) {
     const range = RANGES[key];
     const ok = (v: unknown) =>
@@ -191,7 +199,7 @@ export function parseRecurrence(startsAt: number, recurrence: string): Rule {
       'it can start at most 24 times a day: use FREQ=HOURLY with at most one BYMINUTE and BYSECOND, or DAILY, WEEKLY, MONTHLY or YEARLY with at most 24 combinations of BYHOUR, BYMINUTE and BYSECOND',
     );
   // Whole seconds, like a DTSTART line.
-  const dtstart = Math.floor(startsAt / 1000) * 1000;
+  const dtstart = Math.floor(wallClock(startsAt, timeZone) / 1000) * 1000;
   let rule: Rule;
   try {
     // No cache: the rule lives as long as the window, and rrule keeps and scans every lookup it ever made.
@@ -230,6 +238,7 @@ const KEEP_MS = 400 * 86_400_000;
 export class Schedule {
   readonly length: number;
   #rule: Rule;
+  #timeZone: string;
   #from = Infinity;
   #to = -Infinity;
   #starts: number[] = [];
@@ -237,9 +246,28 @@ export class Schedule {
   #later: number | null | undefined;
 
   /** Throws a ValidationError for a rule that cannot run. */
-  constructor(startsAt: number, endsAt: number, recurrence: string) {
-    this.#rule = parseRecurrence(startsAt, recurrence);
+  constructor(startsAt: number, endsAt: number, recurrence: string, timeZone = 'UTC') {
+    this.#rule = parseRecurrence(startsAt, recurrence, timeZone);
+    this.#timeZone = timeZone;
     this.length = endsAt - startsAt;
+  }
+
+  /**
+   * Sorted starts of the occurrences from a day before `from` to a day after `to`, or of the first `limit`.
+   * Local times skipped by daylight saving time land an hour later, so a start can move past the next one.
+   */
+  #expand(from: number, to: number, limit = Infinity): number[] {
+    const tz = this.#timeZone;
+    return this.#rule
+      .between(
+        new Date(wallClock(from, tz) - 86_400_000),
+        new Date(wallClock(to, tz) + 86_400_000),
+        true,
+        (_, n) => n < limit,
+      )
+      .map((d) => zonedToInstant(d.getTime(), tz))
+      .toSorted((a, b) => a - b)
+      .filter((s, i, all) => s !== all[i - 1]);
   }
 
   #cover(from: number, to: number): void {
@@ -248,7 +276,7 @@ export class Schedule {
     const keep = Math.max(to + PAD_MS, this.#to) - Math.min(from - PAD_MS, this.#from) <= KEEP_MS;
     this.#from = keep ? Math.min(from - PAD_MS, this.#from) : from - PAD_MS;
     this.#to = keep ? Math.max(to + PAD_MS, this.#to) : to + PAD_MS;
-    this.#starts = this.#rule.between(new Date(this.#from), new Date(this.#to), true).map((d) => d.getTime());
+    this.#starts = this.#expand(this.#from, this.#to).filter((s) => s >= this.#from && s <= this.#to);
     this.#later = undefined;
   }
 
@@ -261,15 +289,9 @@ export class Schedule {
     this.#cover(at - this.length, at);
     const i = search(this.#starts, at - this.length, true);
     if (i < this.#starts.length) return this.#span(this.#starts[i]);
-    if (this.#later === undefined) {
-      const [next] = this.#rule.between(
-        new Date(this.#to),
-        new Date(this.#to + FIRST_WITHIN_MS),
-        false,
-        (_, n) => n < 1,
-      );
-      this.#later = next ? next.getTime() : null;
-    }
+    // At most 24 occurrences a day, so fifty reach past the day before `#to` that they start from.
+    if (this.#later === undefined)
+      this.#later = this.#expand(this.#to, this.#to + FIRST_WITHIN_MS, 50).find((s) => s > this.#to) ?? null;
     return this.#span(this.#later);
   }
 
@@ -340,8 +362,10 @@ export class MaintenanceService {
   #windows: Window[] = [];
   #updates: (MaintenanceUpdateDto & { maintenanceId: string })[] = [];
   #occurrences = new Map<string, { startedAt: number | null; completedAt: number | null }>();
-  /** Schedules by times and rule, kept across reloads; null for a rule that cannot run. */
+  /** Schedules by times, rule and zone, kept across reloads; null for a rule that cannot run. */
   #schedules = new Map<string, Schedule | null>();
+  /** The site's time zone: recurring windows repeat at the same local time. */
+  timeZone = 'UTC';
   /** Lead time of the reminder; 0 sends none. */
   reminderBeforeMs = 3_600_000;
   /** Whether the ops channels hear about maintenance. */
@@ -417,11 +441,11 @@ export class MaintenanceService {
     recurrence: string,
     keep: Map<string, Schedule | null>,
   ): Schedule | null {
-    const key = `${startsAt} ${endsAt} ${recurrence}`;
+    const key = `${this.timeZone} ${startsAt} ${endsAt} ${recurrence}`;
     let schedule = this.#schedules.get(key);
     if (schedule === undefined) {
       try {
-        schedule = new Schedule(startsAt, endsAt, recurrence);
+        schedule = new Schedule(startsAt, endsAt, recurrence, this.timeZone);
       } catch (error) {
         // Saved before rules were checked: running it could fail or stall every request.
         log.warn('ignoring a maintenance window whose recurrence cannot run; edit or delete it', {
@@ -553,7 +577,7 @@ export class MaintenanceService {
     author: string | null,
     now = Date.now(),
   ): Promise<Maintenance> {
-    if (input.recurrence) parseRecurrence(input.startsAt.getTime(), input.recurrence);
+    if (input.recurrence) parseRecurrence(input.startsAt.getTime(), input.recurrence, this.timeZone);
     for (const s of input.services) this.#monitors.require(s);
     const id = newId();
     await this.#db.kysely.transaction().execute(async (trx) => {
@@ -603,7 +627,7 @@ export class MaintenanceService {
     const endsAt = patch.endsAt?.getTime() ?? w.endsAt;
     if (endsAt <= startsAt) throw new ValidationError('endsAt must be after startsAt');
     const recurrence = patch.recurrence === undefined ? w.recurrence : patch.recurrence;
-    if (recurrence) parseRecurrence(startsAt, recurrence);
+    if (recurrence) parseRecurrence(startsAt, recurrence, this.timeZone);
     // Services already in the window stay, also when their monitor has left status.yaml.
     for (const s of patch.services ?? []) if (!w.services.includes(s)) this.#monitors.require(s);
     // Only what the patch changes, so a field edited through another replica meanwhile stays as it is.

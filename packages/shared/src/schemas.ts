@@ -463,7 +463,7 @@ export const maintenanceCreateSchema = z
     description: z.string().max(10_000).optional(),
     startsAt: z.coerce.date(),
     endsAt: z.coerce.date(),
-    /** RFC 5545 RRULE, e.g. `FREQ=WEEKLY;BYDAY=SU`. */
+    /** RFC 5545 RRULE in the site's time zone, e.g. `FREQ=WEEKLY;BYDAY=SU`; at most hourly. */
     recurrence: z.string().max(500).optional(),
     services: z.array(z.string()).default([]),
     /** Announce the window to the channels (and subscribers) now. */

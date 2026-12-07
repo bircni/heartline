@@ -282,7 +282,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     {
       title: 'Schedule maintenance',
       description:
-        'Create a maintenance window (ISO timestamps). Optional RRULE recurrence such as FREQ=WEEKLY;BYDAY=SU, repeating at most hourly.',
+        'Create a maintenance window (ISO timestamps). Optional RRULE recurrence in the site time zone, such as FREQ=WEEKLY;BYDAY=SU, repeating at most hourly.',
       inputSchema: z.object({
         title: z.string(),
         description: z.string().optional(),
@@ -656,7 +656,8 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     'update_maintenance',
     {
       title: 'Update maintenance',
-      description: 'Change a maintenance window (ISO timestamps, optional RRULE recurrence, services).',
+      description:
+        'Change a maintenance window (ISO timestamps, services, optional RRULE recurrence in the site time zone repeating at most hourly).',
       inputSchema: z.object({
         id: z.string(),
         title: z.string().optional(),

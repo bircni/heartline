@@ -157,6 +157,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
     incidents.notifyIncidents = next.notifications.incidents;
     maintenance.notifyChannels = next.notifications.maintenance;
     maintenance.reminderBeforeMs = next.maintenance.reminderBefore;
+    maintenance.timeZone = next.site.timezone;
     const mailers = next.notifiers.filter((n) => n.type === 'email');
     const mailer = next.subscribers.email.notifier
       ? mailers.find((n) => n.id === next.subscribers.email.notifier)

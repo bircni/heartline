@@ -181,7 +181,12 @@ Recurring windows start and complete each occurrence on their own and take no ma
 is an RFC 5545 RRULE such as `FREQ=WEEKLY;BYDAY=SU` that starts at most 24 times a day: `FREQ=HOURLY` (or
 `MINUTELY` in whole hours) with at most one `BYMINUTE` and `BYSECOND`, or a slower `FREQ` with up to 24
 combinations of `BYHOUR`, `BYMINUTE` and `BYSECOND`. It must occur within ten years of the window's start.
-A stored rule that cannot run is ignored, with a warning in the log, until the window is edited.
+It runs in the site's time zone, so a window at 02:00 stays at 02:00 across daylight saving time,
+`BYDAY=SU` means Sunday there and `UNTIL` is a local time there. Hourly rules follow the local clock too,
+so they skip a run when the clocks go back. Earlier versions repeated rules in UTC; in other zones,
+existing windows now keep the local time and day of their first start, which can move later occurrences
+by an hour or a day and an `UNTIL` by the zone's offset. A stored rule that cannot run is ignored, with a
+warning in the log, until the window is edited.
 
 A window without services covers every service; deleting a service deletes the windows that covered only
 that service. A service removed from `status.yaml` keeps them while its history is kept, and they are

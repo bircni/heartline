@@ -16,7 +16,7 @@ import type { LoadedMonitor } from '../src/services/monitors.ts';
 import { Schedule, occurrence } from '../src/services/maintenance.ts';
 import { dayState, uptimeOf } from '../src/services/queries.ts';
 import { nextState, p95 } from '../src/status/engine.ts';
-import { dayKey } from '@heartline/shared';
+import { dayKey, zonedToInstant } from '@heartline/shared';
 import { newOrderedId } from '../src/util/ids.ts';
 import { log } from '../src/util/log.ts';
 import { dayRange, lastDays } from '../src/util/time.ts';
@@ -375,6 +375,50 @@ describe('maintenance recurrence', () => {
     expect(occurrence(w, start + 10 * 60_000)).toEqual({ start, end: start + 30 * 60_000 });
     expect(occurrence(w, start + 60 * 60_000)?.start).toBe(start + 7 * 86_400_000);
     expect(occurrence({ ...w, recurrence: null }, start + 60 * 60_000)).toBeNull();
+  });
+
+  // Wall-clock time in a zone, e.g. local('Europe/Berlin', 2026, 7, 5, 2) for 5 July 2026 02:00.
+  const local = (tz: string, y: number, mo: number, d: number, h: number, mi = 0) =>
+    zonedToInstant(Date.UTC(y, mo - 1, d, h, mi), tz);
+  const starts = (tz: string, first: number, rule: string, from: number, count: number) => {
+    const s = new Schedule(first, first + 30 * 60_000, rule, tz);
+    const out: number[] = [];
+    for (let at = from; out.length < count;) {
+      const next = s.occurrence(at)?.start as number;
+      out.push(next);
+      at = next + 31 * 60_000;
+    }
+    return out;
+  };
+
+  it('repeats at the same local time across daylight saving time', () => {
+    const berlin = 'Europe/Berlin';
+    const first = local(berlin, 2026, 1, 4, 2); // Sunday 02:00 CET
+    expect(starts(berlin, first, 'FREQ=WEEKLY', local(berlin, 2026, 7, 1, 0), 1)).toEqual([
+      local(berlin, 2026, 7, 5, 2),
+    ]);
+    // Summer time starts on 28 March 2027.
+    expect(
+      starts(berlin, local(berlin, 2027, 3, 26, 22), 'FREQ=DAILY', local(berlin, 2027, 3, 27, 23), 2),
+    ).toEqual([local(berlin, 2027, 3, 28, 22), local(berlin, 2027, 3, 29, 22)]);
+  });
+
+  it('matches BYDAY and month days against the local date', () => {
+    const la = 'America/Los_Angeles';
+    // Sunday 18:00 in Los Angeles is Monday in UTC.
+    expect(
+      starts(la, local(la, 2026, 12, 13, 18), 'FREQ=WEEKLY;BYDAY=SU', local(la, 2026, 12, 14, 0), 3),
+    ).toEqual([local(la, 2026, 12, 20, 18), local(la, 2026, 12, 27, 18), local(la, 2027, 1, 3, 18)]);
+    // 00:30 on the 1st in Berlin is the 31st in UTC, which most months do not have.
+    const berlin = 'Europe/Berlin';
+    expect(
+      starts(berlin, local(berlin, 2027, 1, 1, 0, 30), 'FREQ=MONTHLY', local(berlin, 2027, 1, 2, 0), 4),
+    ).toEqual([
+      local(berlin, 2027, 2, 1, 0, 30),
+      local(berlin, 2027, 3, 1, 0, 30),
+      local(berlin, 2027, 4, 1, 0, 30),
+      local(berlin, 2027, 5, 1, 0, 30),
+    ]);
   });
 });
 

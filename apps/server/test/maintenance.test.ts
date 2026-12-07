@@ -351,13 +351,14 @@ describe('recurring window lookups', () => {
     const { req, m } = await setup();
     const now = Date.now();
     const first = now - 400 * 24 * HOUR;
-    await req('/admin/maintenance', 'POST', {
-      title: 'Nightly',
-      startsAt: new Date(first).toISOString(),
-      endsAt: new Date(first + 30 * MIN).toISOString(),
-      recurrence: 'FREQ=DAILY',
-      notify: false,
-    });
+    for (const recurrence of ['FREQ=DAILY', 'FREQ=DAILY;COUNT=3'])
+      await req('/admin/maintenance', 'POST', {
+        title: recurrence,
+        startsAt: new Date(first).toISOString(),
+        endsAt: new Date(first + 30 * MIN).toISOString(),
+        recurrence,
+        notify: false,
+      });
     const { RRule } = rrulePkg;
     const walks = (['after', 'before', 'between'] as const).map((name) => vi.spyOn(RRule.prototype, name));
     try {
@@ -366,7 +367,7 @@ describe('recurring window lookups', () => {
       expect((await req('/overview')).status).toBe(200);
       expect((await req('/services/web?days=7')).status).toBe(200);
       await m.tick(now);
-      expect(walks.reduce((n, s) => n + s.mock.calls.length, 0)).toBeLessThan(5);
+      expect(walks.reduce((n, s) => n + s.mock.calls.length, 0)).toBeLessThan(8);
     } finally {
       for (const s of walks) s.mockRestore();
     }
@@ -400,6 +401,31 @@ describe('recurring window lookups', () => {
     } finally {
       for (const s of walks) s.mockRestore();
     }
+  });
+});
+
+describe('recurring windows in the site time zone', () => {
+  it('keeps the local start time across daylight saving time', async () => {
+    h = await harness(BASE_CONFIG.replace('timezone: UTC', 'timezone: Europe/Berlin'));
+    const cookie = await h.login();
+    const first = Date.UTC(2026, 0, 4, 1, 0); // Sunday 4 January, 02:00 in Berlin
+    const w: Maintenance = await (
+      await h.request('/api/v1/admin/maintenance', {
+        method: 'POST',
+        cookie,
+        json: {
+          title: 'Weekly',
+          startsAt: new Date(first).toISOString(),
+          endsAt: new Date(first + 30 * MIN).toISOString(),
+          recurrence: 'FREQ=WEEKLY',
+          notify: false,
+        },
+      })
+    ).json();
+    // Sunday 5 July, 02:00 summer time.
+    expect(h.runtime.maintenance.get(w.id, Date.UTC(2026, 6, 1)).nextStartsAt).toBe(
+      Date.UTC(2026, 6, 5, 0, 0),
+    );
   });
 });
 
