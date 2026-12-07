@@ -3,6 +3,7 @@ import type { Vars } from '../auth/principal.ts';
 import type { AppContext } from '../context.ts';
 import { parsePush } from '../services/push.ts';
 import { log } from '../util/log.ts';
+import { BadRequestError } from './errors.ts';
 import { rateLimit } from './rate-limit.ts';
 
 /**
@@ -18,9 +19,21 @@ export function pushRoutes(app: AppContext) {
     let body: unknown = null;
     if (c.req.method !== 'GET') {
       const type = c.req.header('content-type') ?? '';
-      if (type.includes('application/json')) body = await c.req.json().catch(() => null);
-      else if (type.includes('form'))
+      if (type.includes('multipart/form-data'))
         body = Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, String(v)]));
+      else {
+        const text = (await c.req.text()).trim();
+        // A JSON object is read whatever the content type says: `curl -d` sends it as a form. A broken one is
+        // refused, since ignoring it would record the default status, up. Any other body but a form is a
+        // plain heartbeat.
+        if (text.startsWith('{')) {
+          try {
+            body = JSON.parse(text);
+          } catch {
+            throw new BadRequestError('the push body is not valid JSON');
+          }
+        } else if (type.includes('form')) body = Object.fromEntries(new URLSearchParams(text));
+      }
     }
     const outcome = parsePush(c.req.query(), body);
     if (monitor.paused) return c.json({ ok: true, ignored: 'paused' }, 202);

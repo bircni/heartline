@@ -122,9 +122,11 @@ The service reports in instead of being checked, through a secret URL: `GET` or 
   payloads work as they are (`status: firing|resolved`, `state: alerting|ok`).
 
 Pushes take `status` or `state` (up, ok, resolved, degraded, warning, down, firing, alerting, error,
-maintenance; default up), `msg` or `message`, `latencyMs` and `version`, as query parameters or JSON.
-The URL is the credential, so it works on private status pages too. Pushes are limited per address
-(`rateLimit.push`, default 120 per minute).
+maintenance; default up), `msg` or `message`, `latencyMs` and `version`, as query parameters, a form or
+JSON. A body starting with `{` is read as JSON whatever its content type, so `curl -d '{"status":"down"}'`
+works; if it is not valid JSON, it is refused with `400` rather than recorded as up. Any other body that
+is not a form counts as a plain heartbeat. The URL is the credential, so it works on private status pages
+too. Pushes are limited per address (`rateLimit.push`, default 120 per minute).
 
 ## Incident templates
 

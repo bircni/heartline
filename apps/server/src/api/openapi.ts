@@ -868,7 +868,7 @@ const paths: Record<string, Record<string, Op>> = {
       {
         summary: 'A push monitor reports in (heartbeat or status)',
         description:
-          'The secret in the URL is the credential; works on private sites too. Query or JSON: status/state (up, ok, resolved, degraded, warning, down, firing, alerting, error, maintenance; default up), msg/message (or Alertmanager commonAnnotations.summary), latencyMs, version.',
+          'The secret in the URL is the credential; works on private sites too. Query, form or JSON (a body starting with { is read as JSON whatever its content type, and answers 400 if it is not valid JSON): status/state (up, ok, resolved, degraded, warning, down, firing, alerting, error, maintenance; default up), msg/message (or Alertmanager commonAnnotations.summary), latencyMs, version.',
         tags: ['Monitors'],
         security: [{}],
         parameters: [{ name: 'token', in: 'path', required: true, schema: str() }],

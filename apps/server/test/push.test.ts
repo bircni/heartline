@@ -107,6 +107,46 @@ describe('push monitors', () => {
     expect(await statusOf('alerts')).toBe('operational');
   });
 
+  it('read JSON whatever the content type says, and refuse broken JSON objects', async () => {
+    h = await harness(yaml());
+    const path = '/api/v1/push/fixed-token-for-the-backup-job';
+    const send = async (body: RequestInit['body'], type?: string) => {
+      const res = await h!.request(path, {
+        method: 'POST',
+        body,
+        headers: type ? { 'content-type': type } : {},
+      });
+      return [res.status, await res.json()];
+    };
+    const down = '{"status":"down","msg":"disk full"}';
+    // What `curl -d` sends.
+    expect(await send(down, 'application/x-www-form-urlencoded')).toEqual([
+      200,
+      { ok: true, status: 'down' },
+    ]);
+    expect(await send(down, 'text/plain')).toEqual([200, { ok: true, status: 'down' }]);
+    expect(await send('status=up', 'application/x-www-form-urlencoded')).toEqual([
+      200,
+      { ok: true, status: 'up' },
+    ]);
+    const form = new FormData();
+    form.set('status', 'down');
+    expect(await send(form)).toEqual([200, { ok: true, status: 'down' }]);
+    expect(await send('{"status":"up"}', 'application/json')).toEqual([200, { ok: true, status: 'up' }]);
+    expect(await send('backup done', 'text/plain')).toEqual([200, { ok: true, status: 'up' }]);
+    // Only a JSON object carries a status, so any other body is a plain heartbeat, as it always was.
+    expect(await send('backup done', 'application/json')).toEqual([200, { ok: true, status: 'up' }]);
+
+    for (const [body, type] of [
+      ['{"status":"down"', 'application/json'],
+      ['{"status":"down"', 'application/x-www-form-urlencoded'],
+    ]) {
+      const [status, res] = await send(body as string, type);
+      expect([type, body, status, res.error]).toEqual([type, body, 400, 'the push body is not valid JSON']);
+    }
+    expect(await statusOf('backup')).toBe('operational');
+  });
+
   it('give new monitors a URL once, rotate it, and refuse unknown, fixed and paused ones', async () => {
     h = await harness(yaml());
     const cookie = await h.login();
