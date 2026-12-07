@@ -126,6 +126,8 @@ monitors when it is renamed.
 The service reports in instead of being checked, through a secret URL: `GET` or `POST
 /api/v1/push/<token>`. A monitor created in the UI shows its URL once; _New URL_ replaces it. Monitors from
 `status.yaml` get a URL there, or use a fixed `token` (24+ characters, best from an environment variable).
+Removing the `token` from the file stops its URL from working; the last push still counts, and _New URL_ gives
+the monitor a new one.
 
 - **Heartbeat** (default): every push counts as a successful check; when none arrives within `interval`
   plus `grace` (default 1m), the service is down until the next one. For cron jobs and backups:

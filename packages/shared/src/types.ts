@@ -380,7 +380,7 @@ export interface AdminMonitor {
   lastCheckedAt: number | null;
   lastMessage: string | null;
   spec: MonitorSpec;
-  /** Push monitors: the URL's recognisable start and the last push. */
+  /** Push monitors: the URL's recognisable start (empty without a URL) and the last push. */
   push: { prefix: string; lastPushAt: number | null; lastPushStatus: string | null } | null;
   /** Only in the response that created a push monitor: its URL, shown this once. */
   pushUrl?: string;

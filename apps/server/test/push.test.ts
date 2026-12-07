@@ -1,5 +1,6 @@
 import type { AdminMonitor, Incident, Overview, SoftwareDetail } from '@heartline/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseConfig } from '../src/config/load.ts';
 import { parsePush } from '../src/services/push.ts';
 import { ADMIN, type Harness, harness } from './helpers.ts';
 
@@ -199,6 +200,44 @@ describe('push monitors', () => {
     await h.request('/api/v1/admin/monitors/sync/pause', { method: 'POST', cookie, json: { paused: true } });
     expect((await h.request(new URL(rotated.url).pathname)).status).toBe(202);
     expect((await h.request(`${new URL(rotated.url).pathname}?status=sideways`)).status).toBe(400);
+  });
+
+  it('stop accepting a fixed token once it is removed from status.yaml', async () => {
+    h = await harness(yaml());
+    const fixed = '/api/v1/push/fixed-token-for-the-backup-job';
+    expect((await h.request(fixed)).status).toBe(200);
+    // A generated URL of a monitor without a fixed token is kept.
+    const cookie = await h.login();
+    const { url } = await (
+      await h.request('/api/v1/admin/monitors/alerts/push-token', { method: 'POST', cookie })
+    ).json();
+    const pushed = Date.now();
+    await h.runtime.applyConfig(
+      parseConfig(yaml().replace(', token: "fixed-token-for-the-backup-job"', ''), {}),
+    );
+    expect((await h.request(fixed)).status).toBe(404);
+    expect((await h.request(new URL(url).pathname)).status).toBe(200);
+    // The last heartbeat still counts, also for a monitor older than interval + grace.
+    await h.runtime.db.kysely
+      .updateTable('monitors')
+      .set({ created_at: pushed - 86_400_000 })
+      .where('id', '=', 'backup')
+      .execute();
+    const backup = h.runtime.monitors.require('backup');
+    expect((await h.runtime.push.watchdog(backup, pushed + 30 * 60_000)).outcome.status).toBe('up');
+    expect((await h.runtime.push.watchdog(backup, pushed + 71 * 60_000)).outcome.message).toMatch(
+      /^no heartbeat for/,
+    );
+    const list: AdminMonitor[] = await (await h.request('/api/v1/admin/monitors', { cookie })).json();
+    expect(list.find((m) => m.id === 'backup')?.push).toMatchObject({
+      prefix: '',
+      lastPushAt: expect.any(Number),
+    });
+    // The monitor gets a new URL from the UI like any other.
+    const rotated = await (
+      await h.request('/api/v1/admin/monitors/backup/push-token', { method: 'POST', cookie })
+    ).json();
+    expect((await h.request(new URL(rotated.url).pathname)).status).toBe(200);
   });
 
   it('accept pushes on a private site and limit them per address', async () => {

@@ -10,7 +10,7 @@ import { ValidationError } from './monitors.ts';
 type PushSpec = Extract<MonitorSpec, { type: 'push' }>;
 
 export interface PushInfo {
-  /** First characters of the token, to recognise the URL. */
+  /** First characters of the token, to recognise the URL; empty once a fixed token left status.yaml. */
   prefix: string;
   lastPushAt: number | null;
   lastPushStatus: string | null;
@@ -100,16 +100,31 @@ export class PushService {
       .execute();
   }
 
-  /** Stores the `token` of push monitors from status.yaml, so their fixed URL works. */
+  /**
+   * Stores the `token` of push monitors from status.yaml, so their fixed URL works. A token taken out of the
+   * file stops working; the monitor then gets a URL with _New URL_ like any other.
+   */
   async syncConfigTokens(now = Date.now()): Promise<void> {
     const rows = await this.#db.kysely
       .selectFrom('monitor_push')
-      .select(['monitor_id', 'token_hash'])
+      .select(['monitor_id', 'token_hash', 'prefix'])
       .execute();
     for (const m of this.#monitors.list()) {
-      if (m.source !== 'config' || m.spec.type !== 'push' || !m.spec.token) continue;
+      if (m.source !== 'config' || m.spec.type !== 'push') continue;
+      const row = rows.find((r) => r.monitor_id === m.id);
+      if (!m.spec.token) {
+        // Generated URLs start with hlp_; any other stored token came from the file. The row keeps the last
+        // push, which the watchdog counts from, under a hash nobody has a token for.
+        if (row?.prefix && !row.prefix.startsWith('hlp_'))
+          await this.#db.kysely
+            .updateTable('monitor_push')
+            .set({ token_hash: sha256(randomToken(24)), prefix: '' })
+            .where('monitor_id', '=', m.id)
+            .execute();
+        continue;
+      }
       const hash = sha256(m.spec.token);
-      if (rows.find((r) => r.monitor_id === m.id)?.token_hash === hash) continue;
+      if (row?.token_hash === hash) continue;
       // A monitor renamed in status.yaml keeps its token; the old id, now removed, gives up the URL.
       const holder = rows.find((r) => r.token_hash === hash && r.monitor_id !== m.id);
       if (holder && !this.#monitors.get(holder.monitor_id))

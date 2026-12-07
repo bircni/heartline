@@ -519,7 +519,7 @@ function PushUrl({
         <p className="m-0 mt-1 text-xs text-sec">
           {fixed
             ? 'Uses the token from status.yaml.'
-            : monitor.push
+            : monitor.push?.prefix
               ? `Starts with ${monitor.push.prefix}…`
               : 'No URL yet.'}{' '}
           {monitor.push?.lastPushAt
