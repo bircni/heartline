@@ -416,14 +416,23 @@ export class IncidentService {
   ): Promise<{ incident: Incident; published: boolean }> {
     const row = await this.#db.kysely
       .selectFrom('incidents')
-      .select(['postmortem_published_at'])
+      .select(['postmortem', 'postmortem_published_at'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (!row) throw new NotFoundError(`incident "${id}" not found`);
     const publishedAt = input.publish ? (row.postmortem_published_at ?? now) : null;
+    // Drafts are not public: saving one must not move the incident up in feeds and the v2 API.
+    const visible =
+      publishedAt !== null
+        ? row.postmortem_published_at === null || row.postmortem !== input.body
+        : row.postmortem_published_at !== null;
     await this.#db.kysely
       .updateTable('incidents')
-      .set({ postmortem: input.body, postmortem_published_at: publishedAt, updated_at: now })
+      .set({
+        postmortem: input.body,
+        postmortem_published_at: publishedAt,
+        ...(visible ? { updated_at: now } : {}),
+      })
       .where('id', '=', id)
       .execute();
     const incident = await this.get(id, { drafts: true });

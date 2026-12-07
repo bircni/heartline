@@ -240,6 +240,27 @@ describe('postmortems', () => {
     const removed: Incident = await json(req(`/incidents/${i.id}/postmortem`, 'DELETE'));
     expect(removed.postmortem).toBeNull();
   });
+
+  it('move the public update time only when what visitors see changes', async () => {
+    const { req } = await setup();
+    const i: Incident = await json(
+      req('/incidents', 'POST', { title: 'Outage', message: 'm', notify: false }),
+    );
+    const save = (body: string, publish: boolean, after: number) =>
+      h!.runtime.incidents.setPostmortem(i.id, { body, publish, notify: false }, i.updatedAt + after);
+    const updated = async () => ((await json(req(`/api/v1/incidents/${i.id}`))) as Incident).updatedAt;
+    await save('Draft', false, 60_000);
+    expect(await updated()).toBe(i.updatedAt);
+    await save('Final', true, 120_000);
+    expect(await updated()).toBe(i.updatedAt + 120_000);
+    await save('Final', true, 180_000);
+    expect(await updated()).toBe(i.updatedAt + 120_000);
+    await save('Final, corrected', true, 240_000);
+    expect(await updated()).toBe(i.updatedAt + 240_000);
+    // Taking it back to a draft hides it again.
+    await save('Final, corrected', false, 300_000);
+    expect(await updated()).toBe(i.updatedAt + 300_000);
+  });
 });
 
 describe('markdown', () => {
