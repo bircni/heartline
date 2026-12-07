@@ -2,7 +2,8 @@
 site:
   title: Status
   timezone: UTC
-# Behind the ingress, client IPs for rate limits come from X-Forwarded-For.
+# Behind the ingress controller the client IP is the last X-Forwarded-For entry. With a CDN in front of it,
+# set the number of proxies that add an entry to X-Forwarded-For instead; L4 load balancers do not count.
 rateLimit: { trustProxy: true }
 groups:
   - name: Services

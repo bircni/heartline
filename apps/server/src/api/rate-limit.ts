@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, MiddlewareHandler } from 'hono';
 import { sql } from 'kysely';
@@ -12,16 +13,27 @@ export interface Bucket {
   window: number;
 }
 
+/** An address from a header; some proxies add the port, as `a.b.c.d:port` or `[v6]:port`. */
+const address = (value: string | undefined): string | null => {
+  const entry = value?.trim() ?? '';
+  const ip = /^\[(.+)\](?::\d+)?$/.exec(entry)?.[1] ?? /^([\d.]+):\d+$/.exec(entry)?.[1] ?? entry;
+  return isIP(ip) ? ip : null;
+};
+
 /**
- * The client's IP. Behind a reverse proxy every request comes from the proxy, so with `trustProxy` the first
- * address of X-Forwarded-For is used instead.
+ * The client's IP. Behind reverse proxies every request comes from the nearest one, and each L7 proxy appends
+ * the address it sees to X-Forwarded-For. With `trustProxy` set to the number of proxies that append (`true`
+ * for one), the entry that many places from the right is the client; anything further left is whatever the
+ * client sent.
  */
-export function clientIp(c: Context, trustProxy: boolean): string {
-  if (trustProxy) {
-    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-    if (forwarded) return forwarded;
-    const real = c.req.header('x-real-ip')?.trim();
-    if (real) return real;
+export function clientIp(c: Context, trustProxy: boolean | number): string {
+  const hops = typeof trustProxy === 'number' ? trustProxy : trustProxy ? 1 : 0;
+  if (hops > 0) {
+    const chain = c.req.header('x-forwarded-for')?.split(',');
+    // Fewer entries than proxies: the request came in past the outer ones, so the first entry is the client.
+    // X-Real-IP is for proxies that set only that; next to X-Forwarded-For it may be the client's own.
+    const ip = chain ? address(chain.at(-hops) ?? chain[0]) : address(c.req.header('x-real-ip'));
+    if (ip) return ip;
   }
   try {
     return getConnInfo(c).remote.address ?? 'unknown';

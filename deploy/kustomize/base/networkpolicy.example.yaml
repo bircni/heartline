@@ -1,0 +1,17 @@
+# Not part of the kustomization. With rateLimit.trustProxy, any pod that reaches heartline directly can send
+# its own X-Forwarded-For; this lets only the ingress controller in. Copy it into your overlay, set the
+# namespaceSelector to your ingress controller's namespace and add it to the overlay's resources.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: heartline
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: heartline }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - { port: http }

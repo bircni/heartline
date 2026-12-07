@@ -19,7 +19,7 @@ retention:
 # rateLimit:
 #   public: { max: 300, window: 1m } # anonymous reads per IP
 #   auth: { max: 10, window: 1m } # sign-in attempts per IP
-#   trustProxy: true # behind a reverse proxy or ingress
+#   trustProxy: true # behind a reverse proxy or ingress; with several, the number that add to X-Forwarded-For
 
 # Any site may frame /embed and load the widget, badges and public read API; see docs/configuration.md.
 # embed:

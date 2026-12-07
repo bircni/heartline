@@ -358,13 +358,22 @@ rateLimit:
   auth: { max: 10, window: 1m } # sign-in, OAuth client registration and metadata fetches per IP, all replicas together
   push: { max: 120, window: 1m } # push monitor reports per IP, all replicas together
   subscribe: { max: 10, window: 10m } # subscription sign-ups per IP, all replicas together
-  trustProxy: false # true behind a reverse proxy or ingress: the client IP comes from X-Forwarded-For
+  trustProxy: false # behind a reverse proxy or ingress: true, or the number of proxies that add to X-Forwarded-For
 ```
 
 A `window` is at least `1s`. Signed-in users and API tokens are not limited on reads. Over the limit,
-the API answers `429` with `Retry-After`. Behind an ingress, set `trustProxy: true`, or every visitor
-shares the proxy's address. Only enable it when the proxy sets `X-Forwarded-For`, because clients can
-otherwise send their own.
+the API answers `429` with `Retry-After`.
+
+Behind a reverse proxy or ingress every visitor would share the proxy's address, so set `trustProxy`.
+Each proxy adds the address it sees at the end of `X-Forwarded-For`, and heartline reads it from the right:
+`true` trusts the one proxy in front of heartline and takes the last entry, a number trusts that many
+proxies, for example `2` for a CDN in front of an ingress. Count only the proxies that add an entry (L7
+proxies and CDNs); L4 load balancers and proxies that pass the header on unchanged do not count, and
+counting one too many lets the client pick its address again. Entries further left come from the client
+and are ignored. An entry with a port (`a.b.c.d:port`, `[v6]:port`) counts as its address; anything else
+that is not an IP address falls back to the connection's. Without `X-Forwarded-For`, `X-Real-IP` is used.
+The audit log records the same address. Only enable it when clients can reach heartline through the
+proxies alone, or they can send their own header.
 
 ## Environment
 

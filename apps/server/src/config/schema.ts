@@ -145,8 +145,11 @@ export const configSchema = z
         push: rateBucketSchema.default({ max: 120, window: 60_000 }),
         /** Subscription sign-ups and manage-link requests per client IP, shared by all replicas. */
         subscribe: rateBucketSchema.default({ max: 10, window: 600_000 }),
-        /** Take the client IP from X-Forwarded-For; enable behind a reverse proxy or ingress. */
-        trustProxy: z.boolean().default(false),
+        /**
+         * Take the client IP from X-Forwarded-For behind a reverse proxy or ingress: `true` for one proxy, or
+         * the number of proxies in front of heartline that add an entry to it.
+         */
+        trustProxy: z.union([z.boolean(), z.number().int().min(0)]).default(false),
       })
       .default({
         enabled: true,

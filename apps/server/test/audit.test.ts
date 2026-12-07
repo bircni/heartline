@@ -15,6 +15,14 @@ afterEach(async () => {
 const audit = async (cookie: string, query = ''): Promise<AuditEntryDto[]> =>
   (await h!.request(`/api/v1/admin/audit${query}`, { cookie })).json();
 
+/** A failed sign-in that came through proxies, which set X-Forwarded-For. */
+const attempt = (forwardedFor: string, headers: Record<string, string> = {}) =>
+  h!.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': forwardedFor, ...headers },
+    json: { email: 'admin@test.local', password: 'wrong-password-123' },
+  });
+
 describe('audit log', () => {
   it('records who changed what, without secrets', async () => {
     h = await harness();
@@ -173,17 +181,46 @@ describe('rate limiting', () => {
 
   it('limits sign-in attempts per client IP', async () => {
     h = await harness(limited('auth: { max: 2, window: 1m }\n  trustProxy: true'));
-    const attempt = (ip: string) =>
-      h!.request('/api/auth/sign-in/email', {
-        method: 'POST',
-        headers: { 'x-forwarded-for': ip },
-        json: { email: 'admin@test.local', password: 'wrong-password-123' },
-      });
     expect((await attempt('10.0.0.1')).status).toBe(401);
     expect((await attempt('10.0.0.1')).status).toBe(401);
     expect((await attempt('10.0.0.1')).status).toBe(429);
+    // The proxy appends the address it sees; what the client sent in front of it is not used.
+    expect((await attempt('203.0.113.9, 10.0.0.1')).status).toBe(429);
     // Another client is not affected.
     expect((await attempt('10.0.0.2')).status).toBe(401);
+  });
+
+  it('takes the client IP as many hops back as there are proxies, and only real addresses', async () => {
+    h = await harness(limited('auth: { max: 1, window: 1m }\n  trustProxy: 2'));
+    const cookie = await h.login();
+    const audited = async (headers: Record<string, string>) => {
+      await h!.request('/api/v1/admin/monitors/web/pause', {
+        method: 'POST',
+        cookie,
+        headers,
+        json: { paused: true },
+      });
+      return (await audit(cookie))[0]!.ip;
+    };
+    expect(await audited({ 'x-forwarded-for': '192.0.2.66, 198.51.100.8, 10.0.0.1' })).toBe('198.51.100.8');
+    // Some proxies add the port.
+    expect(await audited({ 'x-forwarded-for': '192.0.2.66, [2001:db8::8]:4711, 10.0.0.1' })).toBe(
+      '2001:db8::8',
+    );
+    // A proxy that sets only X-Real-IP.
+    expect(await audited({ 'x-real-ip': '198.51.100.20' })).toBe('198.51.100.20');
+
+    // A CDN in front of the ingress: the client is second from the right.
+    expect((await attempt('203.0.113.9, 198.51.100.7, 10.0.0.1')).status).toBe(401);
+    expect((await attempt('192.0.2.1, 198.51.100.7, 10.0.0.2')).status).toBe(429);
+    // An entry with a port; X-Real-IP next to X-Forwarded-For may be the client's own and is not read.
+    expect(
+      (await attempt('192.0.2.1, 198.51.100.7:4711, 10.0.0.2', { 'x-real-ip': '192.0.2.7' })).status,
+    ).toBe(429);
+    // Anything but an address falls back to the connection's (none for in-process requests, like the login).
+    await attempt(`${'x'.repeat(2000)}, 10.0.0.1`, { 'x-real-ip': '192.0.2.8' });
+    const keys = await h.runtime.db.kysely.selectFrom('rate_limits').select('key').orderBy('key').execute();
+    expect(keys.map((k) => k.key)).toEqual(['auth:198.51.100.7', 'auth:unknown']);
   });
 
   it('can be switched off', async () => {
