@@ -209,12 +209,16 @@ export class StatusEngine {
         to: next.status,
         message: outcome.message,
       });
-      // After a spell of unreadable results, compare with the last status that was actually read.
+      // After a spell of unreadable results, compare with the last status that was actually shown.
       const from =
         prev.status === 'unknown' && prevRow?.last_status === 'unknown'
-          ? await this.#lastKnown(monitor.id, at)
+          ? await this.#lastKnown(monitor, prev.failures, at)
           : prev.status;
       if (from !== next.status) await this.#onTransition(monitor, from, next.status, outcome, at);
+      // Nothing new to tell, but an automatic incident left open by a pause or maintenance window still
+      // closes. As a first check, this sends nothing.
+      else if (next.status === 'operational')
+        await this.#onTransition(monitor, 'unknown', next.status, outcome, at);
       return { from: prev.status, to: next.status };
     }
     await this.#maybeRemind(
@@ -228,17 +232,23 @@ export class StatusEngine {
     return null;
   }
 
-  async #lastKnown(monitorId: string, before: number): Promise<ServiceStatus> {
+  /** The status shown before a spell of unreadable results; `failures` is the count it kept. */
+  async #lastKnown(monitor: LoadedMonitor, failures: number, before: number): Promise<ServiceStatus> {
+    // Failures below the threshold did not change what was shown, so look past them.
+    const belowThreshold = failures > 0 && failures < monitor.spec.failureThreshold;
     const row = await this.#db.kysely
       .selectFrom('check_results')
       .select('status')
-      .where('monitor_id', '=', monitorId)
+      .where('monitor_id', '=', monitor.id)
       .where('checked_at', '<', before)
-      .where('status', '!=', 'unknown')
+      .where('status', 'not in', belowThreshold ? ['unknown', 'down', 'degraded'] : ['unknown'])
       .orderBy('checked_at', 'desc')
       .limit(1)
       .executeTakeFirst();
-    return row ? SERVICE_STATUS[row.status as CheckStatus] : 'unknown';
+    if (!row) return 'unknown';
+    // Below the threshold, a service shows unknown unless it was up before (see nextState).
+    if (belowThreshold) return row.status === 'up' ? 'operational' : 'unknown';
+    return SERVICE_STATUS[row.status as CheckStatus];
   }
 
   async #onTransition(

@@ -15,7 +15,7 @@ afterEach(async () => {
 
 const record = (
   id: string,
-  status: 'up' | 'degraded' | 'down',
+  status: 'up' | 'degraded' | 'down' | 'unknown',
   at = Date.now(),
   latency: number | null = 100,
 ) =>
@@ -86,6 +86,34 @@ describe('status engine', () => {
     expect(JSON.stringify(h.sent[1]?.body)).toContain('Website recovered');
     incidents = (await (await h.request('/api/v1/incidents?active=true')).json()) as Incident[];
     expect(incidents).toHaveLength(0);
+  });
+
+  it('compares with the status shown before a spell of unknown results', async () => {
+    const t = Date.now();
+    const alerts = () => h.sent.map((s) => JSON.stringify(s.body).match(/Website (is down|recovered)/)?.[0]);
+    // One failure is below the threshold of 2, so the site still showed operational.
+    await record('web', 'up', t);
+    await record('web', 'down', t + 1);
+    await record('web', 'unknown', t + 2);
+    await record('web', 'down', t + 3);
+    expect(alerts()).toEqual(['Website is down']);
+    expect(await h.runtime.incidents.openAutomatic('web')).toBeTruthy();
+    await record('web', 'up', t + 4);
+    // No recovery for an outage that was never shown.
+    await record('web', 'down', t + 5);
+    await record('web', 'unknown', t + 6);
+    await record('web', 'up', t + 7);
+    expect(alerts()).toEqual(['Website is down', 'Website recovered']);
+    // Paused while down: the automatic incident stays open and closes once the service is back.
+    await record('web', 'down', t + 8);
+    await record('web', 'down', t + 9);
+    await h.runtime.engine.setPausedState('web', true);
+    await h.runtime.engine.setPausedState('web', false);
+    await record('web', 'down', t + 10);
+    await record('web', 'unknown', t + 11);
+    await record('web', 'up', t + 12);
+    expect(await h.runtime.incidents.openAutomatic('web')).toBeUndefined();
+    expect(alerts()).toEqual(['Website is down', 'Website recovered', 'Website is down']);
   });
 
   it('suppresses alerts during maintenance and excludes it from uptime', async () => {
