@@ -4,6 +4,7 @@ import type { Db } from '../db/index.ts';
 import type { AuditLogTable } from '../db/schema.ts';
 import { newOrderedId } from '../util/ids.ts';
 import { log } from '../util/log.ts';
+import { SECRET_KEYS } from '../util/secrets.ts';
 
 /** Who made a change: a signed-in user, token or MCP client, the system itself, or a status page subscriber. */
 export type Actor =
@@ -21,8 +22,6 @@ export interface AuditInput {
 }
 
 export const SYSTEM: Actor = { kind: 'system' };
-
-const SECRET_KEYS = /pass(word)?|secret|token|hash|authorization|api[-_]?key|cookie/i;
 
 /** Drops values under keys that look like credentials, at any depth. */
 export function redact(value: unknown): unknown {

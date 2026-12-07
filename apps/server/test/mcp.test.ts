@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Harness, BASE, harness } from './helpers.ts';
+import { type Harness, BASE, BASE_CONFIG, harness } from './helpers.ts';
 
 let h: Harness;
 beforeEach(async () => {
@@ -176,6 +176,36 @@ describe('MCP with API tokens', () => {
     );
     // Strict: a guard the pattern above misses leaves an undefined scope, which toEqual would skip.
     expect(documented).toStrictEqual(needs);
+  });
+
+  it('shows monitor targets without credentials', async () => {
+    await h.close();
+    h = await harness(
+      BASE_CONFIG.replace(
+        '    monitors:\n',
+        '    monitors:\n      - { id: queue, name: Queue, type: plugin, plugin: echo-json, args: { status: up, bearer_token: ARG-SECRET, url: "https://mon:URL-SECRET@queue.internal/stats?key=QUERY-SECRET", replicas: "mongodb://mon:DSN-SECRET@db1:27017,db2:27017/app?replicaSet=rs" } }\n',
+      ),
+    );
+    const cookie = await h.login();
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'mcp', scopes: ['read'] },
+      })
+    ).json();
+    const monitors = await rpc(token, 'tools/call', { name: 'list_monitors', arguments: {} });
+    const service = await rpc(token, 'tools/call', { name: 'get_service', arguments: { id: 'queue' } });
+    // `URL` cannot parse connection strings with several hosts; they lose their credentials all the same.
+    const target =
+      'echo-json status=up url=https://queue.internal/stats replicas=mongodb://db1:27017,db2:27017/app';
+    expect(
+      monitors.body.result.structuredContent.monitors.find((m: { id: string }) => m.id === 'queue').target,
+    ).toBe(target);
+    expect(service.body.result.structuredContent.target).toBe(target);
+    expect(JSON.stringify([monitors.body, service.body])).not.toMatch(
+      /ARG-SECRET|URL-SECRET|QUERY-SECRET|DSN-SECRET/,
+    );
   });
 });
 

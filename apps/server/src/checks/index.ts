@@ -1,4 +1,5 @@
 import { type MonitorSpec, findProvider, formatDuration } from '@heartline/shared';
+import { SECRET_KEYS, displayUrl } from '../util/secrets.ts';
 import { checkHttp } from './http.ts';
 import { checkDns, checkIcmp, checkTcp, checkTls } from './network.ts';
 import type { PluginRegistry } from './plugins.ts';
@@ -42,10 +43,11 @@ export async function runCheck(
   }
 }
 
+/** Where a check goes, for display (also to anonymous visitors): without credentials or secret plugin args. */
 export function describeTarget(spec: MonitorSpec): string {
   switch (spec.type) {
     case 'http':
-      return spec.url;
+      return displayUrl(spec.url);
     case 'tcp':
     case 'tls':
       return `${spec.host}:${spec.port}`;
@@ -54,10 +56,15 @@ export function describeTarget(spec: MonitorSpec): string {
     case 'icmp':
       return spec.host;
     case 'plugin':
-      return [spec.plugin, ...Object.entries(spec.args).map(([k, v]) => `${k}=${v}`)].join(' ');
+      return [
+        spec.plugin,
+        ...Object.entries(spec.args)
+          .filter(([k]) => !SECRET_KEYS.test(k))
+          .map(([k, v]) => `${k}=${typeof v === 'string' ? displayUrl(v) : v}`),
+      ].join(' ');
     case 'provider': {
       const preset = findProvider(spec.provider);
-      const where = spec.url ?? preset?.homepage ?? preset?.name ?? spec.provider;
+      const where = spec.url ? displayUrl(spec.url) : (preset?.homepage ?? preset?.name ?? spec.provider);
       return spec.components.length ? `${where} (${spec.components.join(', ')})` : where;
     }
     case 'push':

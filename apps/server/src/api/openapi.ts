@@ -281,7 +281,9 @@ const schemas: Record<string, Schema> = {
     allOf: [
       ref('ServiceSummary'),
       obj({
-        target: str(),
+        target: str({
+          description: 'Where the check goes, without credentials, query string or secret plugin args',
+        }),
         intervalMs: int(),
         lastCheckedAt: nullable(ts()),
         days: int(),
@@ -399,7 +401,9 @@ const schemas: Record<string, Schema> = {
       source: en(['config', 'db']),
       paused: bool(),
       status: en(SERVICE_STATUS),
-      target: str(),
+      target: str({
+        description: 'Where the check goes, without credentials, query string or secret plugin args',
+      }),
       lastCheckedAt: nullable(ts()),
       lastMessage: nullable(str()),
       spec: ref('MonitorSpec'),

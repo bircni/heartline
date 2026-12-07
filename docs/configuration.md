@@ -97,6 +97,10 @@ undone rename, and it returns with its history; after that time the history is d
 in the audit log. A monitor created in the UI with the same `id` takes the history over, but not the push
 URL.
 
+Each service page shows where its check goes: URLs without user info, query string and fragment, and
+plugins with their args, leaving out those named like credentials (`token`, `secret`, `pass`, `api_key`).
+The path is shown as written, so a token in it (`/bot<token>/getMe`, a secret webhook path) is public.
+
 Groups from `status.yaml` come first, in file order, and are read-only in the UI. Admins can add more
 groups under _Groups_ (or `POST /api/v1/admin/groups`), and a monitor created in the UI with a new group
 name creates that group. A collapsed group shows its worst status, uptime and a history summed over its
