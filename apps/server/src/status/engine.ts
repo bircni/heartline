@@ -300,10 +300,11 @@ export class StatusEngine {
         }
       }
 
-    if (!monitor.spec.autoIncident) return;
+    // Only opening needs autoIncident: an incident opened before it was turned off still follows the service
+    // and resolves on recovery, since nothing else would resolve it.
     try {
       const open = await this.#incidents.openAutomatic(monitor.id);
-      if (to === 'down' && !open) {
+      if (to === 'down' && !open && monitor.spec.autoIncident) {
         // No impact given: it follows the service, major while down.
         const incident = await this.#incidents.create(
           {

@@ -170,6 +170,32 @@ describe('status engine', () => {
     expect(closed.services.map((s) => s.name)).toEqual(['Website']);
   });
 
+  it('resolves an open automatic incident on recovery after autoIncident is turned off', async () => {
+    const t = Date.now() - 10_000;
+    await record('web', 'up', t);
+    await record('web', 'down', t + 1);
+    await record('web', 'down', t + 2);
+    const open = await h.runtime.incidents.openAutomatic('web');
+    expect(open?.title).toBe('Website is unavailable');
+    const incident = async () =>
+      (await (await h.request(`/api/v1/incidents/${open?.id}`)).json()) as Incident;
+    const { parseConfig } = await import('../src/config/load.ts');
+    const off = BASE_CONFIG.replace('autoIncident: true', 'autoIncident: false');
+    await h.runtime.applyConfig(parseConfig(off, {}));
+    await record('web', 'degraded', t + 3);
+    expect((await incident()).services).toMatchObject([{ id: 'web', status: 'degraded' }]);
+    await record('web', 'up', t + 4);
+    expect(await h.runtime.incidents.openAutomatic('web')).toBeUndefined();
+    expect((await incident()).updates[0]).toMatchObject({
+      status: 'resolved',
+      message: 'Automatic checks are passing again.',
+    });
+    // Turned off, a new failure opens none.
+    await record('web', 'down', t + 5);
+    await record('web', 'down', t + 6);
+    expect(await h.runtime.incidents.openAutomatic('web')).toBeUndefined();
+  });
+
   it('does not record a check run by hand on a paused service', async () => {
     const cookie = await h.login();
     const spec = {

@@ -163,9 +163,10 @@ the worst it reached. An incident without services counts with its impact (`none
 
 With `autoIncident`, a service that goes down opens an automatic incident, which is resolved when the
 service recovers, or when it is paused, deleted or removed from `status.yaml`, since no check would
-resolve it then. A check run by hand on a paused service shows its result without recording it. Older
-versions left the incident open when its service was deleted; such an incident names no services and has
-to be resolved by hand.
+resolve it then. Turning `autoIncident` off only stops new ones: an open automatic incident still resolves
+when the service recovers. A check run by hand on a paused service shows its result without recording it.
+Older versions left the incident open when its service was deleted; such an incident names no services and
+has to be resolved by hand.
 
 Updates, postmortems and maintenance descriptions are Markdown. An incident or update dated in the past
 (`createdAt`) is a write-up after the fact: it lands at its own time and never notifies anyone.
