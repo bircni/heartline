@@ -13,7 +13,8 @@ second, also when an editor or a ConfigMap update replaces it. With Docker, moun
 it, not the file alone: a file mount keeps the old file after an editor replaced it. An invalid file, or
 one that is empty or holds only comments, is reported in the log and the running config stays; a change
 that fails to apply, for example while the database is unreachable, is tried again a minute later or as
-soon as the file changes.
+soon as the file changes. Only `site.baseUrl` and the connection settings of OIDC providers need a
+restart (the log and the audit log say so).
 
 ## Site
 
@@ -22,7 +23,7 @@ site:
   title: Homelab status
   description: Availability of self-hosted services
   timezone: Europe/Berlin # IANA name; days, ranges, reports and every time on the page follow it
-  # baseUrl: https://status.example.com   # defaults to BASE_URL
+  # baseUrl: https://status.example.com   # defaults to BASE_URL; read at start
   # logoUrl: https://example.com/logo.svg
   # faviconUrl: https://example.com/favicon.png   # browser tab icon
   # ogImage: https://example.com/preview.png      # picture for link previews

@@ -2,8 +2,18 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseConfig } from '../src/config/load.ts';
 import { openDb } from '../src/db/index.ts';
-import { type Harness, type StubIdp, ADMIN, harness, oidcConfig, oidcSignIn, stubIdp } from './helpers.ts';
+import {
+  type Harness,
+  type StubIdp,
+  ADMIN,
+  BASE_CONFIG,
+  harness,
+  oidcConfig,
+  oidcSignIn,
+  stubIdp,
+} from './helpers.ts';
 
 let h: Harness | null = null;
 let idp: StubIdp | null = null;
@@ -46,6 +56,18 @@ describe('OIDC sign-in', () => {
     await h.close();
     h = await harness(oidcConfig(idp), { db: openDb(`sqlite:${file}`) });
     expect(await idpTokens(h)).toEqual([{ accessToken: null, refreshToken: null }]);
+  });
+});
+
+describe('OIDC providers', () => {
+  it('stop signing users in once removed from status.yaml', async () => {
+    idp = await stubIdp();
+    h = await harness(oidcConfig(idp));
+    idp.profile = { sub: 'u1', email: 'ops@idp.test', email_verified: true, name: 'Ops', groups: ['ops'] };
+    expect((await oidcSignIn(h)).cookie).not.toBe('');
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
+    const refused = await oidcSignIn(h);
+    expect(refused).toMatchObject({ status: 403, cookie: '' });
   });
 });
 

@@ -328,13 +328,14 @@ export function oidcConfig(
 }
 
 /**
- * Signs in through an OIDC provider with the stub's current profile. Returns where better-auth sends the
- * browser (`/admin`, or `/login?error=…` when refused) and the session cookie (empty when refused).
+ * Signs in through an OIDC provider with the stub's current profile. Returns the callback's status, where
+ * it sends the browser (`/admin`, or `/login?error=…` when refused) and the session cookie (empty when
+ * refused).
  */
 export async function oidcSignIn(
   h: Harness,
   provider = 'idp',
-): Promise<{ location: string; cookie: string }> {
+): Promise<{ status: number; location: string; cookie: string }> {
   const start = await h.request('/api/auth/sign-in/social', {
     method: 'POST',
     json: { provider, callbackURL: '/admin', errorCallbackURL: '/login' },
@@ -349,5 +350,5 @@ export async function oidcSignIn(
     .filter((c) => c.startsWith('heartline.session_token=') && !/max-age=0/i.test(c))
     .map((c) => c.split(';')[0])
     .join('; ');
-  return { location: callback.headers.get('location') ?? '', cookie };
+  return { status: callback.status, location: callback.headers.get('location') ?? '', cookie };
 }

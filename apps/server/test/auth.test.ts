@@ -3,8 +3,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AUTH_ROUTES } from '../src/app.ts';
+import { restartRequired } from '../src/bootstrap.ts';
+import { parseConfig } from '../src/config/load.ts';
 import { openDb } from '../src/db/index.ts';
-import { type Harness, BASE, BASE_CONFIG, harness, mcpOAuth, mcpRefresh, mcpStatus } from './helpers.ts';
+import {
+  type Harness,
+  ADMIN,
+  BASE,
+  BASE_CONFIG,
+  harness,
+  mcpOAuth,
+  mcpRefresh,
+  mcpStatus,
+} from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -113,5 +124,52 @@ describe('better-auth routes', () => {
     h = await harness();
     const paths = Object.values(h.runtime.auth.api as Record<string, { path?: string }>).map((e) => e.path);
     for (const route of AUTH_ROUTES) expect(paths).toContain(`/${route}`);
+  });
+});
+
+const signIn = async () => {
+  if (!h) throw new Error('no harness');
+  return h.request('/api/auth/sign-in/email', { method: 'POST', json: ADMIN });
+};
+const withLocal = (local: boolean) => BASE_CONFIG.replace('auth:\n', `auth:\n  local: ${local}\n`);
+const provider = (clientId: string, roles = '{}') =>
+  `  oidc:\n    - { id: git, name: Git, discoveryUrl: "https://git.example/.well-known/openid-configuration", clientId: ${clientId}, clientSecret: s, roles: ${roles} }\n`;
+
+describe('config reloads', () => {
+  it('turn password sign-in off and on without a restart', async () => {
+    h = await harness();
+    expect((await signIn()).status).toBe(200);
+    await h.runtime.applyConfig(parseConfig(withLocal(false), {}));
+    const refused = await signIn();
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).message).toMatch(/turned off/);
+    await h.runtime.applyConfig(parseConfig(withLocal(true), {}));
+    expect((await signIn()).status).toBe(200);
+  });
+
+  it('turn password sign-in on when it was off at start', async () => {
+    h = await harness(withLocal(false));
+    expect((await signIn()).status).toBe(403);
+    await h.runtime.applyConfig(parseConfig(withLocal(true), {}));
+    expect((await signIn()).status).toBe(200);
+  });
+
+  it('name the settings that need a restart', () => {
+    const start = parseConfig(BASE_CONFIG + provider('a'), {});
+    expect(restartRequired(start, parseConfig(BASE_CONFIG + provider('a', '{ ops: editor }'), {}))).toEqual(
+      [],
+    );
+    expect(restartRequired(start, parseConfig(withLocal(false) + provider('a'), {}))).toEqual([]);
+    expect(restartRequired(start, parseConfig(BASE_CONFIG + provider('b'), {}))).toEqual(['auth.oidc']);
+    expect(
+      restartRequired(
+        start,
+        parseConfig(
+          BASE_CONFIG.replace('timezone: UTC', 'timezone: UTC, baseUrl: "https://status.example"') +
+            provider('a'),
+          {},
+        ),
+      ),
+    ).toEqual(['site.baseUrl']);
   });
 });

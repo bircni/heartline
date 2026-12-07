@@ -116,6 +116,23 @@ describe('status.yaml reload', () => {
     expect(reconcile).toHaveBeenCalledOnce();
   });
 
+  it('names settings that need a restart in the audit log', async () => {
+    const path = await start();
+    const moved = BASE_CONFIG.replace(
+      'timezone: UTC',
+      'timezone: UTC, baseUrl: "https://status.example.org"',
+    );
+    await replace(path, moved);
+    const reloads = async () =>
+      (await h!.runtime.audit.list({ limit: 10 }))
+        .filter((e) => e.action === 'config.reload')
+        .map((e) => [e.summary, e.detail]);
+    await vi.waitFor(async () => expect(await reloads()).toHaveLength(1), { timeout: 10_000, interval: 50 });
+    expect(await reloads()).toEqual([
+      ['Reloaded status.yaml; restart to apply site.baseUrl', { restartRequired: ['site.baseUrl'] }],
+    ]);
+  });
+
   it('applies one config at a time', async () => {
     h = await harness();
     const plugins = h.runtime.plugins;

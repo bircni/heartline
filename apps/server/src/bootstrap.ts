@@ -14,7 +14,7 @@ import {
 import { TokenService } from './auth/tokens.ts';
 import { PluginRegistry } from './checks/plugins.ts';
 import { ConfigError, parseConfig } from './config/load.ts';
-import type { AppConfig, NotifierConfig } from './config/schema.ts';
+import type { AppConfig, NotifierConfig, OidcProviderConfig } from './config/schema.ts';
 import type { AppContext } from './context.ts';
 import { type Db, openDb } from './db/index.ts';
 import { migrate } from './db/migrations.ts';
@@ -57,6 +57,22 @@ export interface BootstrapOptions {
   mailTransport?: MailTransport;
   /** Extra trusted origins for auth (the Vite dev server). */
   devOrigins?: string[];
+}
+
+/** How better-auth reaches an OIDC provider; read once at start. */
+const reach = (p: OidcProviderConfig) =>
+  JSON.stringify([p.discoveryUrl, p.clientId, p.clientSecret, p.scopes]);
+
+/**
+ * Settings read once at start, so a reload that changes them needs a restart: the public URL, and the OIDC
+ * providers and how to reach them. Role mappings, auth.local and removing a provider apply at once.
+ */
+export function restartRequired(started: AppConfig, next: AppConfig): string[] {
+  const providers = new Map(started.auth.oidc.map((p) => [p.id, reach(p)]));
+  const changed: string[] = [];
+  if ((started.site.baseUrl ?? '') !== (next.site.baseUrl ?? '')) changed.push('site.baseUrl');
+  if (next.auth.oidc.some((p) => providers.get(p.id) !== reach(p))) changed.push('auth.oidc');
+  return changed;
 }
 
 export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
@@ -162,7 +178,11 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   engine.transitionListeners.push((e) => subscribers.onStatus(e));
   scheduler.housekeepingTasks.push({ name: 'subscribers', run: (now) => subscribers.prune(30, now) });
 
+  let needsRestart: string[] = [];
   const apply = async (next: AppConfig) => {
+    needsRestart = restartRequired(opts.config, next);
+    if (needsRestart.length)
+      log.warn('status.yaml changed settings that take effect after a restart', { settings: needsRestart });
     config = next;
     notifier.configure(next.notifiers, next.site.title);
     incidents.notifyIncidents = next.notifications.incidents;
@@ -329,7 +349,10 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
             action: 'config.reload',
             entityType: 'config',
             entityId: null,
-            summary: 'Reloaded status.yaml',
+            summary: needsRestart.length
+              ? `Reloaded status.yaml; restart to apply ${needsRestart.join(', ')}`
+              : 'Reloaded status.yaml',
+            detail: needsRestart.length ? { restartRequired: needsRestart } : null,
           });
       };
       configTimer = setInterval(() => {

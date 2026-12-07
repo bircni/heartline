@@ -3,6 +3,7 @@ import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { mcp } from '@better-auth/mcp';
 import { APIError, betterAuth, type BetterAuthOptions } from 'better-auth';
+import { createAuthMiddleware } from 'better-auth/api';
 import { symmetricDecrypt } from 'better-auth/crypto';
 import { getMigrations } from 'better-auth/db/migration';
 import { type Jwk, genericOAuth, jwt } from 'better-auth/plugins';
@@ -88,7 +89,14 @@ export function authOptions(
     secret: env.authSecret,
     database: { db: db.kysely, type: db.kind },
     trustedOrigins: [new URL(env.baseUrl).origin, ...extraOrigins],
-    emailAndPassword: { enabled: config.auth.local, disableSignUp: true, minPasswordLength: 12 },
+    // Always on, so auth.local can follow reloads: the hook below refuses password sign-in when it is off.
+    emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 12 },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-in/email' && !liveConfig().auth.local)
+          throw new APIError('FORBIDDEN', { message: 'Password sign-in is turned off on this status page.' });
+      }),
+    },
     // An IdP vouching for an e-mail address must not take over the user that has it here.
     account: { accountLinking: { disableImplicitLinking: true } },
     user: {
@@ -191,8 +199,11 @@ export function authOptions(
                 scopes: p.scopes,
                 pkce: true,
                 mapProfileToUser: async (profile: Record<string, unknown>) => {
-                  // Role mappings follow status.yaml reloads; adding or removing providers needs a restart.
-                  const live = liveConfig().auth.oidc.find((x) => x.id === p.id) ?? p;
+                  // Role mappings follow status.yaml reloads, and a removed provider signs no one in.
+                  // Adding a provider or changing how to reach it needs a restart.
+                  const live = liveConfig().auth.oidc.find((x) => x.id === p.id);
+                  if (!live)
+                    throw new APIError('FORBIDDEN', { message: `Sign-in with ${p.name} is turned off.` });
                   const role = roleFromGroups(live, profile[live.groupsClaim]);
                   if (role === 'none')
                     throw new APIError('FORBIDDEN', {
