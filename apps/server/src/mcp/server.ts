@@ -461,12 +461,12 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id }) =>
       guard('admin', async () => {
-        const email = await app.subscribers.remove(id);
+        const masked = await app.subscribers.remove(id);
         await audit({
           action: 'subscriber.delete',
           entityType: 'subscriber',
           entityId: id,
-          summary: `Removed subscriber ${email}`,
+          summary: `Removed subscriber ${masked}`,
         });
         return ok({ id, deleted: true }, 'Subscriber removed.');
       }),

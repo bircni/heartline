@@ -47,6 +47,8 @@ off and the button links to the feed.
   most `ratePerMinute`, confirmation and manage links first, retrying failures after 1 min, 5 min,
   30 min and 2 h before giving up. Sent and failed e-mails are cleaned up after 30 days.
 
-Admins see subscribers under _Subscribers_ (`GET /api/v1/admin/subscribers`) and can remove them. Sign-ups,
-confirmations and unsubscribes are in the audit log. Sign-ups and manage-link requests are limited per
-client address (`rateLimit.subscribe`, default 10 per 10 minutes).
+Admins see subscribers under _Subscribers_ (`GET /api/v1/admin/subscribers`) and can remove them.
+Confirmations, unsubscribes and removals are in the audit log; once a subscriber is removed, those entries
+show the address masked (`a***@example.com`). Entries an earlier version wrote of subscribers it removed are
+masked by the regular cleanup, every 10 minutes. Sign-ups and manage-link requests are limited per client
+address (`rateLimit.subscribe`, default 10 per 10 minutes).

@@ -150,7 +150,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   incidents.listeners.push((e) => subscribers.onIncident(e));
   maintenance.listeners.push((e) => subscribers.onMaintenance(e));
   engine.transitionListeners.push((e) => subscribers.onStatus(e));
-  scheduler.housekeepingTasks.push({ name: 'subscriber outbox', run: (now) => subscribers.prune(30, now) });
+  scheduler.housekeepingTasks.push({ name: 'subscribers', run: (now) => subscribers.prune(30, now) });
 
   const apply = async (next: AppConfig) => {
     config = next;

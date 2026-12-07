@@ -57,6 +57,12 @@ const MAX_ATTEMPTS = 5;
 /** A confirmation or manage link is not sent again to the same address within this time. */
 const RESEND_MS = 5 * 60_000;
 
+/** `ann@example.com` → `a***@example.com`: what the audit log keeps of a removed subscriber. */
+const maskEmail = (email: string) => {
+  const at = email.lastIndexOf('@');
+  // A one-letter name is not shown at all; its first letter would be all of it.
+  return `${at > 1 ? email[0] : ''}***${email.slice(at)}`;
+};
 const b64 = (s: string) => Buffer.from(s).toString('base64url');
 const unb64 = (s: string) => Buffer.from(s, 'base64url').toString();
 
@@ -419,6 +425,7 @@ export class SubscriberService {
     }));
   }
 
+  /** Deletes a subscriber and everything queued for them; returns the address, masked, for the audit log. */
   async remove(id: string): Promise<string> {
     const s = await this.#db.kysely
       .selectFrom('subscribers')
@@ -426,12 +433,23 @@ export class SubscriberService {
       .where('id', '=', id)
       .executeTakeFirst();
     if (!s) throw new NotFoundError('subscriber not found');
+    const masked = maskEmail(s.email);
     await this.#db.kysely.transaction().execute(async (trx) => {
       for (const table of ['subscriber_components', 'subscriber_incidents', 'subscriber_deliveries'] as const)
         await trx.deleteFrom(table).where('subscriber_id', '=', id).execute();
       await trx.deleteFrom('subscribers').where('id', '=', id).execute();
+      // Their confirmation and unsubscribe stay in the audit log, without the address.
+      await trx
+        .updateTable('audit_log')
+        .set({
+          actor_name: sql<string>`replace(actor_name, ${s.email}, ${masked})`,
+          summary: sql<string>`replace(summary, ${s.email}, ${masked})`,
+        })
+        .where('entity_type', '=', 'subscriber')
+        .where('entity_id', '=', id)
+        .execute();
     });
-    return s.email;
+    return masked;
   }
 
   // Events ----------------------------------------------------------------------------------------------
@@ -755,7 +773,10 @@ export class SubscriberService {
     );
   }
 
-  /** Drops sent and failed deliveries and expanded events older than `days`. */
+  /**
+   * Drops sent and failed deliveries and expanded events older than `days`, and masks the addresses an
+   * earlier version left in the audit log.
+   */
   async prune(days = 30, now = Date.now()): Promise<void> {
     const before = now - days * 86_400_000;
     await this.#db.kysely
@@ -764,6 +785,45 @@ export class SubscriberService {
       .where('created_at', '<', before)
       .execute();
     await this.#db.kysely.deleteFrom('subscriber_events').where('expanded_at', '<', before).execute();
+    const masked = await this.#maskRemoved();
+    if (masked) log.info('masked removed subscribers in the audit log', { rows: masked });
+  }
+
+  /**
+   * Masks the address in audit entries of subscribers that an earlier version removed without doing so:
+   * in their confirmations and unsubscribes it is the actor, in their removal it ends the summary.
+   * Returns how many entries it masked.
+   */
+  async #maskRemoved(): Promise<number> {
+    const db = this.#db.kysely;
+    const rows = await db
+      .selectFrom('audit_log')
+      .select(['id', 'actor_name', 'actor_via', 'summary'])
+      .where('entity_type', '=', 'subscriber')
+      .where('entity_id', 'not in', db.selectFrom('subscribers').select('id'))
+      .where((eb) =>
+        eb.or([
+          eb.and([eb('actor_via', '=', 'subscriber'), eb('actor_name', 'not like', '%***@%')]),
+          eb.and([eb('action', '=', 'subscriber.delete'), eb('summary', 'not like', '%***@%')]),
+        ]),
+      )
+      // A long audit log is worked off over several runs.
+      .limit(500)
+      .execute();
+    for (const r of rows) {
+      const byThem = r.actor_via === 'subscriber';
+      const email = byThem ? r.actor_name : r.summary.slice(r.summary.lastIndexOf(' ') + 1);
+      const masked = maskEmail(email);
+      await db
+        .updateTable('audit_log')
+        .set({
+          actor_name: byThem ? masked : r.actor_name,
+          summary: r.summary.replaceAll(email, () => masked),
+        })
+        .where('id', '=', r.id)
+        .execute();
+    }
+    return rows.length;
   }
 
   /** The offered event types, for the sign-up form. */

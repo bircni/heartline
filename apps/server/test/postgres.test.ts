@@ -56,6 +56,29 @@ async function exercise(db: Db) {
     expect(await db.kysely.selectFrom('subscriber_deliveries').select('kind').execute()).toEqual([
       { kind: 'confirm' },
     ]);
+    // Removing a subscriber masks their address in the audit entries written before.
+    const subs = h.runtime.subscribers;
+    const s = await db.kysely.selectFrom('subscribers').selectAll().executeTakeFirstOrThrow();
+    await subs.confirm(subs.token('confirm', s));
+    const removed = await h.request(`/api/v1/admin/subscribers/${s.id}`, { method: 'DELETE', cookie });
+    expect(removed.status).toBe(204);
+    const audit = JSON.stringify(await h.runtime.audit.list());
+    expect(audit).toContain('p***@example.com confirmed their subscription');
+    expect(audit).not.toContain('pg@example.com');
+    // Housekeeping masks what an earlier version kept of a removed subscriber.
+    await h.runtime.audit.record(
+      { kind: 'subscriber', id: 'old', email: 'old@example.com' },
+      {
+        action: 'subscriber.unsubscribe',
+        entityType: 'subscriber',
+        entityId: 'old',
+        summary: 'old@example.com unsubscribed',
+      },
+    );
+    await subs.prune();
+    expect((await h.runtime.audit.list({ entityId: 'old' }))[0]?.summary).toBe(
+      'o***@example.com unsubscribed',
+    );
     expect((await h.request('/api/v1/admin/audit', { cookie })).status).toBe(200);
     // A monitor that leaves status.yaml is kept until the purge.
     const withoutApi = parseConfig(BASE_CONFIG.replace(/ {6}- \{ id: api.*\n/, ''), {});

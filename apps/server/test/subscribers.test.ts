@@ -1,7 +1,8 @@
-import type { SubscriptionDto } from '@heartline/shared';
+import type { AuditEntryDto, SubscriptionDto } from '@heartline/shared';
 import { sql } from 'kysely';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubscriberService } from '../src/services/subscribers.ts';
+import { log } from '../src/util/log.ts';
 import { ADMIN, type Harness, harness } from './helpers.ts';
 
 let h: Harness | null = null;
@@ -412,6 +413,52 @@ describe('subscribers', () => {
       (await h.request(`/api/v1/admin/subscribers/${list[0].id}`, { method: 'DELETE', cookie })).status,
     ).toBe(204);
     expect(await (await h.request('/api/v1/admin/subscribers', { cookie })).json()).toEqual([]);
+    // The audit log keeps what happened, but not the address.
+    const audit: AuditEntryDto[] = await (await h.request('/api/v1/admin/audit', { cookie })).json();
+    expect(audit.map((e) => [e.actor.name, e.summary])).toEqual([
+      ['Admin', 'Removed subscriber g***@example.com'],
+      ['g***@example.com', 'g***@example.com confirmed their subscription'],
+    ]);
+    // A one-letter name would still be the whole address.
+    await subscribe('g@example.com');
+    const [one] = await h.runtime.subscribers.list();
+    expect(await h.runtime.subscribers.remove(one!.id)).toBe('***@example.com');
+  });
+
+  it('removed by an earlier version are masked in the audit log by housekeeping', async () => {
+    h = await harness(yaml());
+    const audit = h.runtime.audit;
+    await subscribe('kept@example.com');
+    // What an earlier version wrote: a subscriber who confirmed, unsubscribed and was removed.
+    const gone = { kind: 'subscriber' as const, id: 'gone', email: 'gone@example.com' };
+    const admin = { userId: 'admin', name: 'Admin', via: 'session' as const };
+    for (const [actor, action, entityId, summary] of [
+      [gone, 'confirm', 'gone', 'gone@example.com confirmed their subscription'],
+      [gone, 'unsubscribe', 'gone', 'gone@example.com unsubscribed'],
+      [admin, 'delete', 'gone', 'Removed subscriber gone@example.com'],
+      [admin, 'delete', 'g', 'Removed subscriber g@example.com'],
+    ] as const)
+      await audit.record(actor, {
+        action: `subscriber.${action}`,
+        entityType: 'subscriber',
+        entityId,
+        summary,
+      });
+    const expected = [
+      ['Admin', 'Removed subscriber ***@example.com'],
+      ['Admin', 'Removed subscriber g***@example.com'],
+      ['g***@example.com', 'g***@example.com unsubscribed'],
+      ['g***@example.com', 'g***@example.com confirmed their subscription'],
+      ['kept@example.com', 'kept@example.com confirmed their subscription'],
+    ];
+    const info = vi.spyOn(log, 'info');
+    await h.runtime.subscribers.prune();
+    expect(info).toHaveBeenCalledWith('masked removed subscribers in the audit log', { rows: 4 });
+    info.mockRestore();
+    expect((await audit.list()).map((e) => [e.actor.name, e.summary])).toEqual(expected);
+    // Masked entries stay as they are.
+    await h.runtime.subscribers.prune();
+    expect((await audit.list()).map((e) => [e.actor.name, e.summary])).toEqual(expected);
   });
 
   it('turn e-mail off without a mail server', async () => {
