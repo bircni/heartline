@@ -250,6 +250,49 @@ describe('maintenance lifecycle', () => {
     }
   });
 
+  it('keeps a window finished early completed until it is moved later', async () => {
+    const { req, m } = await setup();
+    const now = Date.now();
+    const startsAt = new Date(now - 30 * MIN).toISOString();
+    const endsAt = new Date(now + HOUR).toISOString();
+    const w: Maintenance = await (
+      await req('/admin/maintenance', 'POST', {
+        title: 'Upgrade',
+        startsAt,
+        endsAt,
+        services: ['web'],
+        notify: false,
+      })
+    ).json();
+    await req(`/admin/maintenance/${w.id}/updates`, 'POST', {
+      status: 'completed',
+      message: 'Done early',
+      notify: false,
+    });
+
+    for (const edit of [
+      { title: 'Renamed' },
+      { title: 'Upgrade', description: null, startsAt, endsAt, recurrence: null, services: ['web'] },
+      { endsAt: new Date(now + 30 * MIN).toISOString() },
+    ]) {
+      const edited: Maintenance = await (await req(`/admin/maintenance/${w.id}`, 'PUT', edit)).json();
+      expect(edited).toMatchObject({ status: 'completed', active: false });
+      expect(m.isActive('web')).toBe(false);
+    }
+    await m.tick(now + MIN);
+    expect(m.get(w.id, now + MIN).updates.map((u) => u.status)).toEqual(['completed']);
+
+    const later = now + 7 * 24 * HOUR;
+    const moved: Maintenance = await (
+      await req(`/admin/maintenance/${w.id}`, 'PUT', {
+        startsAt: new Date(later).toISOString(),
+        endsAt: new Date(later + HOUR).toISOString(),
+      })
+    ).json();
+    expect(moved).toMatchObject({ status: 'scheduled', active: false, completedAt: null });
+    expect(sentTitles()).toEqual([]);
+  });
+
   it('announces a recurring window whose first occurrence is already over', async () => {
     const { req } = await setup();
     const first = Date.now() - 3 * 24 * HOUR;

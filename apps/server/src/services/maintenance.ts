@@ -639,21 +639,25 @@ export class MaintenanceService {
       ...(patch.recurrence !== undefined ? { recurrence } : {}),
     };
     await this.#db.kysely.transaction().execute(async (trx) => {
-      // Moving a one-off window into the future schedules it again, also while it runs if its start moves
-      // later, so it stops covering the services until then; other edits keep a start posted by hand. The
-      // row decides, as the leader may have just started it, so this compares with the stored start.
+      // Moving a one-off window into the future schedules it again: a completed one if its start or end
+      // moves later, a running one if its start does, so it stops covering the services until then. Other
+      // edits keep a start or end posted by hand. The row decides, as the leader may have just started or
+      // completed it, so this compares with the stored times.
       const reschedule = trx
         .updateTable('maintenances')
         .set({ status: 'scheduled', started_at: null, completed_at: null })
         .where('id', '=', id)
-        .where((eb) =>
-          startsAt > now
-            ? eb.or([
-                eb('status', '=', 'completed'),
-                eb.and([eb('status', '!=', 'scheduled'), eb('starts_at', '<', startsAt)]),
-              ])
-            : eb('status', '=', 'completed'),
-        );
+        .where((eb) => {
+          const completed = eb.and([
+            eb('status', '=', 'completed'),
+            eb.or([eb('starts_at', '<', startsAt), eb('ends_at', '<', endsAt)]),
+          ]);
+          if (startsAt <= now) return completed;
+          return eb.or([
+            completed,
+            eb.and([eb('status', '!=', 'scheduled'), eb('starts_at', '<', startsAt)]),
+          ]);
+        });
       if (!recurrence && endsAt > now && Number((await reschedule.executeTakeFirst()).numUpdatedRows) > 0)
         await trx
           .insertInto('maintenance_updates')
