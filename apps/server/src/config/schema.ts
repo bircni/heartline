@@ -1,4 +1,11 @@
-import { THEMES, duration, monitorSpecSchema, roleSchema, templateSchema } from '@heartline/shared';
+import {
+  THEMES,
+  duration,
+  durationAtLeast,
+  monitorSpecSchema,
+  roleSchema,
+  templateSchema,
+} from '@heartline/shared';
 import { z } from 'zod';
 import { slugify } from '../util/slug.ts';
 
@@ -45,7 +52,8 @@ export type OidcProviderConfig = z.output<typeof oidcProviderSchema>;
 
 const rateBucketSchema = z.object({
   max: z.number().int().min(1),
-  window: duration,
+  // A window of 0 cannot count anything, so the limit would not apply at all.
+  window: durationAtLeast(1000),
 });
 
 /** Links on the public page may only go to web pages or e-mail. */
@@ -226,7 +234,7 @@ export const configSchema = z
           })
           .default({ ratePerMinute: 60 }),
         /** How long a confirmation link works. */
-        confirmTtl: duration.default(48 * 3_600_000),
+        confirmTtl: durationAtLeast(60_000).default(48 * 3_600_000),
         /** Which events subscribers can choose. */
         events: z
           .object({

@@ -299,9 +299,10 @@ rateLimit:
   trustProxy: false # true behind a reverse proxy or ingress: the client IP comes from X-Forwarded-For
 ```
 
-Signed-in users and API tokens are not limited on reads. Over the limit, the API answers `429` with
-`Retry-After`. Behind an ingress, set `trustProxy: true`, or every visitor shares the proxy's address.
-Only enable it when the proxy sets `X-Forwarded-For`, because clients can otherwise send their own.
+A `window` is at least `1s`. Signed-in users and API tokens are not limited on reads. Over the limit,
+the API answers `429` with `Retry-After`. Behind an ingress, set `trustProxy: true`, or every visitor
+shares the proxy's address. Only enable it when the proxy sets `X-Forwarded-For`, because clients can
+otherwise send their own.
 
 ## Environment
 

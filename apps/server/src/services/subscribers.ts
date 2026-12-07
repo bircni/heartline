@@ -718,11 +718,7 @@ export class SubscriberService {
     const site = this.siteTitle;
     if (kind === 'confirm') {
       const token = this.token('confirm', s, now + this.settings.confirmTtlMs);
-      return confirmMail(
-        site,
-        this.#link('/subscriptions/confirm', token),
-        Math.round(this.settings.confirmTtlMs / 3_600_000),
-      );
+      return confirmMail(site, this.#link('/subscriptions/confirm', token), this.settings.confirmTtlMs);
     }
     const manage = this.token('manage', s);
     if (kind === 'manage') return manageMail(site, this.#link('/subscriptions/manage', manage));

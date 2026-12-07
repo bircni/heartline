@@ -10,6 +10,7 @@ import { interpretPluginOutput } from '../src/checks/plugins.ts';
 import { ConfigError, interpolateEnv, parseConfig } from '../src/config/load.ts';
 import { configSchema, oidcProviderSchema } from '../src/config/schema.ts';
 import { render, teamsPayload } from '../src/notify/index.ts';
+import { confirmMail } from '../src/notify/subscriber-mail.ts';
 import { periodOf } from '../src/scheduler/scheduler.ts';
 import type { LoadedMonitor } from '../src/services/monitors.ts';
 import { occurrence } from '../src/services/maintenance.ts';
@@ -152,6 +153,21 @@ groups:
     warn.mockRestore();
   });
 
+  it('rejects rate-limit windows and confirmation links too short to work', () => {
+    expect(() => parseConfig('rateLimit: { subscribe: { max: 10, window: 0 } }')).toThrow(
+      /must be at least 1s[\s\S]*rateLimit\.subscribe\.window/,
+    );
+    expect(() => parseConfig('subscribers: { confirmTtl: 15 }')).toThrow(/subscribers\.confirmTtl/);
+    expect(parseConfig('subscribers: { confirmTtl: 15m }').subscribers.confirmTtl).toBe(900_000);
+    // Short links work, but a slow mail can arrive after its link expired.
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    expect(parseConfig('subscribers: { confirmTtl: 5m }').subscribers.confirmTtl).toBe(300_000);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('subscribers.confirmTtl'), {
+      confirmTtl: '5m',
+    });
+    warn.mockRestore();
+  });
+
   it('rejects an unknown time zone', () => {
     expect(() => parseConfig('site: { timezone: Europe/Berln }')).toThrow(/site\.timezone/);
     expect(parseConfig('site: { timezone: America/New_York }').site.timezone).toBe('America/New_York');
@@ -213,6 +229,21 @@ describe('monitor specs', () => {
     expect(period({ interval: 0 })).toBe(1000);
     expect(period({ interval: '30d' })).toBe(2 ** 31 - 1);
     expect(period({ type: 'push', interval: '1d' })).toBe(60_000);
+  });
+});
+
+/** How long the confirmation mail says its link works. */
+const lifetime = (ms: number) =>
+  confirmMail('Status', 'https://s.example/c', ms).text.match(/works for ([^.]+)\./)?.[1];
+
+describe('subscriber mails', () => {
+  it('say how long a confirmation link works in words', () => {
+    expect(lifetime(15 * 60_000)).toBe('15 minutes');
+    // Never longer than it really works.
+    expect(lifetime(90_000)).toBe('1 minute');
+    expect(lifetime(3_600_000)).toBe('1 hour');
+    expect(lifetime(36 * 3_600_000)).toBe('36 hours');
+    expect(lifetime(2 * 86_400_000)).toBe('2 days');
   });
 });
 

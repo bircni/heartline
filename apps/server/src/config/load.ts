@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { formatDuration } from '@heartline/shared';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { log } from '../util/log.ts';
@@ -60,6 +61,12 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env):
   const unknown = unknownKeys(input, result.data);
   if (unknown.length)
     log.warn('status.yaml has keys heartline does not know; they are ignored', { keys: unknown });
+  // Shorter links work, but greylisting or a busy mail server can hold a mail back for minutes.
+  const { subscribers } = result.data;
+  if (subscribers.enabled && subscribers.confirmTtl < 10 * 60_000)
+    log.warn('subscribers.confirmTtl is under 10m; a confirmation e-mail may arrive after its link expired', {
+      confirmTtl: formatDuration(subscribers.confirmTtl),
+    });
   return result.data;
 }
 

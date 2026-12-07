@@ -11,6 +11,12 @@ export const duration = z.union([z.string(), z.number().int().nonnegative()]).tr
   }
 });
 
+const atLeast = (min: number) =>
+  `must be at least ${formatDuration(min)} (a number without a unit is milliseconds)`;
+
+/** A duration of at least `min` ms. */
+export const durationAtLeast = (min: number) => duration.refine((ms) => ms >= min, atLeast(min));
+
 export const ROLES = ['admin', 'editor', 'viewer'] as const;
 export const roleSchema = z.enum(ROLES);
 
@@ -299,17 +305,9 @@ const MAX_TIMEOUT_MS = 24 * 86_400_000;
 /** A monitor spec as written in status.yaml, the API or MCP. */
 export const monitorSpecSchema = storedMonitorSpecSchema.superRefine((m, ctx) => {
   if (m.interval < MIN_INTERVAL_MS)
-    ctx.addIssue({
-      code: 'custom',
-      message: `must be at least ${formatDuration(MIN_INTERVAL_MS)} (a number without a unit is milliseconds)`,
-      path: ['interval'],
-    });
+    ctx.addIssue({ code: 'custom', message: atLeast(MIN_INTERVAL_MS), path: ['interval'] });
   if (m.timeout < MIN_TIMEOUT_MS)
-    ctx.addIssue({
-      code: 'custom',
-      message: `must be at least ${formatDuration(MIN_TIMEOUT_MS)} (a number without a unit is milliseconds)`,
-      path: ['timeout'],
-    });
+    ctx.addIssue({ code: 'custom', message: atLeast(MIN_TIMEOUT_MS), path: ['timeout'] });
   if (m.timeout > MAX_TIMEOUT_MS)
     ctx.addIssue({
       code: 'custom',

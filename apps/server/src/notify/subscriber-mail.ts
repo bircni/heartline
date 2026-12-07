@@ -21,16 +21,28 @@ function layout(site: string, heading: string, bodyHtml: string, footerHtml: str
 </body></html>`;
 }
 
+/** "2 days", "36 hours", "15 minutes". */
+function inWords(ms: number): string {
+  const [n, unit] =
+    ms % 86_400_000 === 0
+      ? [ms / 86_400_000, 'day']
+      : ms % 3_600_000 === 0
+        ? [ms / 3_600_000, 'hour']
+        : [Math.floor(ms / 60_000), 'minute'];
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
 /** Confirmation of a new subscription (double opt-in). */
-export function confirmMail(site: string, link: string, ttlHours: number): Mail {
-  const text = `Please confirm that you want e-mails about the status of ${site}:\n\n${link}\n\nThe link works for ${ttlHours} hours. If you did not ask for this, ignore this e-mail.`;
+export function confirmMail(site: string, link: string, ttlMs: number): Mail {
+  const ttl = inWords(ttlMs);
+  const text = `Please confirm that you want e-mails about the status of ${site}:\n\n${link}\n\nThe link works for ${ttl}. If you did not ask for this, ignore this e-mail.`;
   return {
     subject: `Confirm your subscription to ${site}`,
     text,
     html: layout(
       site,
       'Confirm your subscription',
-      `<p>Please confirm that you want e-mails about the status of ${escapeHtml(site)}.</p><p><a href="${escapeHtml(link)}" style="display:inline-block;background:#1d1f21;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">Confirm subscription</a></p><p style="color:#5b6168">The link works for ${ttlHours} hours. If you did not ask for this, ignore this e-mail.</p>`,
+      `<p>Please confirm that you want e-mails about the status of ${escapeHtml(site)}.</p><p><a href="${escapeHtml(link)}" style="display:inline-block;background:#1d1f21;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">Confirm subscription</a></p><p style="color:#5b6168">The link works for ${ttl}. If you did not ask for this, ignore this e-mail.</p>`,
       '',
     ),
     headers: {},

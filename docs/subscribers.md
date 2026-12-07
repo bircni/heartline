@@ -17,7 +17,7 @@ subscribers:
   email:
     notifier: mail # optional; the first email notifier by default
     ratePerMinute: 60 # most e-mails per minute, for your mail server's limits
-  confirmTtl: 48h # how long a confirmation link works
+  confirmTtl: 48h # how long a confirmation link works; at least 1m, under 10m logs a warning
   events: # what subscribers may choose
     incidents: true # incidents posted by people: created, updates, resolved, postmortems
     automaticIncidents: false # incidents opened and resolved by failing checks
