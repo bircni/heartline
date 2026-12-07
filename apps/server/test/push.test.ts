@@ -77,6 +77,17 @@ describe('push monitors', () => {
     expect(await statusOf('backup')).toBe('operational');
   });
 
+  it('open one incident when two failures arrive at once', async () => {
+    h = await harness(yaml());
+    const push = (q = '') => h!.request(`/api/v1/push/fixed-token-for-the-backup-job${q}`);
+    expect((await push()).status).toBe(200);
+    // Two pushes in the same moment, e.g. two alerts of one group or two replicas behind a load balancer.
+    await Promise.all([push('?status=down&msg=a'), push('?status=down&msg=b')]);
+    expect(await statusOf('backup')).toBe('down');
+    const incidents = await h.runtime.db.kysely.selectFrom('incidents').select('title').execute();
+    expect(incidents).toEqual([{ title: 'Nightly backup is unavailable' }]);
+  });
+
   it('keep the last status a webhook sent', async () => {
     h = await harness(yaml());
     const cookie = await h.login();

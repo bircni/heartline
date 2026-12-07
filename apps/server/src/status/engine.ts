@@ -106,24 +106,46 @@ export class StatusEngine {
   async record(monitor: LoadedMonitor, outcome: CheckOutcome, at = Date.now()): Promise<Transition | null> {
     const db = this.#db.kysely;
     const inMaintenance = this.#maintenance.isActive(monitor.id, at);
-    const prevRow = await db
-      .selectFrom('monitor_state')
-      .selectAll()
-      .where('monitor_id', '=', monitor.id)
-      .executeTakeFirst();
-    const prev = {
-      status: (prevRow?.status ?? 'unknown') as ServiceStatus,
-      failures: prevRow?.consecutive_failures ?? 0,
-    };
-    const next = nextState(prev, outcome.status, monitor.spec.failureThreshold, inMaintenance);
-    const changed = next.status !== prev.status;
     const day = dayKey(at, this.settings.timezone);
     const latency = outcome.latencyMs;
     const counted = inMaintenance ? 'maintenance' : outcome.status;
     // Unreadable results are kept as raw checks but count neither for nor against uptime.
     const rollup = counted !== 'unknown';
 
-    await db.transaction().execute(async (trx) => {
+    const { prevRow, prev, next } = await db.transaction().execute(async (trx) => {
+      // Results for one service that arrive together (two pushes, maybe on two replicas) take turns,
+      // so each one builds on the state the one before left. SQLite runs one transaction at a time.
+      const postgres = this.#db.kind === 'postgres';
+      const current = () => {
+        const q = trx.selectFrom('monitor_state').selectAll().where('monitor_id', '=', monitor.id);
+        return (postgres ? q.forUpdate() : q).executeTakeFirst();
+      };
+      let row = await current();
+      if (!row && postgres) {
+        // A row that does not exist yet locks nothing. Insert it, so a result arriving at the same time
+        // waits for this transaction, then lock it.
+        await trx
+          .insertInto('monitor_state')
+          .values({
+            monitor_id: monitor.id,
+            status: 'unknown',
+            since: at,
+            consecutive_failures: 0,
+            last_checked_at: null,
+            last_status: null,
+            last_latency_ms: null,
+            last_message: null,
+            last_notified_at: null,
+          })
+          .onConflict((oc) => oc.column('monitor_id').doNothing())
+          .execute();
+        row = await current();
+      }
+      const before = {
+        status: (row?.status ?? 'unknown') as ServiceStatus,
+        failures: row?.consecutive_failures ?? 0,
+      };
+      const after = nextState(before, outcome.status, monitor.spec.failureThreshold, inMaintenance);
       await trx
         .insertInto('check_results')
         .values({
@@ -163,9 +185,9 @@ export class StatusEngine {
           )
           .execute();
       const state = {
-        status: next.status,
-        since: changed ? at : (prevRow?.since ?? at),
-        consecutive_failures: next.failures,
+        status: after.status,
+        since: after.status !== before.status ? at : (row?.since ?? at),
+        consecutive_failures: after.failures,
         last_checked_at: at,
         last_status: outcome.status,
         last_latency_ms: latency,
@@ -173,10 +195,12 @@ export class StatusEngine {
       };
       await trx
         .insertInto('monitor_state')
-        .values({ monitor_id: monitor.id, ...state, last_notified_at: prevRow?.last_notified_at ?? null })
+        .values({ monitor_id: monitor.id, ...state, last_notified_at: row?.last_notified_at ?? null })
         .onConflict((oc) => oc.column('monitor_id').doUpdateSet(state))
         .execute();
+      return { prevRow: row, prev: before, next: after };
     });
+    const changed = next.status !== prev.status;
 
     if (changed) {
       log.info('status changed', {

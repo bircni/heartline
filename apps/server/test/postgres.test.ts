@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PGlite, types } from '@electric-sql/pglite';
-import type { Overview } from '@heartline/shared';
+import { type Overview, monitorSpecSchema } from '@heartline/shared';
 import { Kysely, PGliteDialect, sql } from 'kysely';
 import type pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -171,6 +171,37 @@ describe.skipIf(!docker)('postgres (container)', () => {
           { tcp_keepalives_idle: '30' },
         ]);
         expect((await lock?.query('show tcp_user_timeout'))?.rows).toEqual([{ tcp_user_timeout: '60000' }]);
+
+        // Failures that two replicas record at once count up one after another and alert once, also the
+        // first ones of a new service, which has no state yet to lock (e.g. an alert group that fires twice).
+        const spec = monitorSpecSchema.parse({
+          id: 'alerts',
+          name: 'Alerts',
+          type: 'push',
+          heartbeat: false,
+          notify: ['teams'],
+          autoIncident: true,
+        });
+        await a.runtime.monitors.create(spec, 'web');
+        await b.runtime.monitors.reload();
+        a.sent.length = 0;
+        b.sent.length = 0;
+        const t = Date.now();
+        const down = { status: 'down', latencyMs: null, message: 'firing' } as const;
+        await Promise.all(
+          [a, b, a, b].map((h, i) =>
+            h.runtime.engine.record(h.runtime.monitors.require('alerts'), down, t + i),
+          ),
+        );
+        const state = await other.kysely
+          .selectFrom('monitor_state')
+          .select(['status', 'consecutive_failures'])
+          .where('monitor_id', '=', 'alerts')
+          .executeTakeFirst();
+        expect(state).toEqual({ status: 'down', consecutive_failures: 4 });
+        expect(a.sent.length + b.sent.length).toBe(1);
+        const open = await a.runtime.incidents.list({ activeOnly: true, monitorId: 'alerts' });
+        expect(open.map((i) => i.automatic)).toEqual([true]);
 
         // A database restart ends every connection: the leader gives up its lock, nobody crashes.
         await sql`select pg_terminate_backend(pid) from pg_stat_activity
