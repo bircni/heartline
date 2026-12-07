@@ -1,5 +1,5 @@
 import type { AuditEntryDto } from '@heartline/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RateLimiter } from '../src/api/rate-limit.ts';
 import { openDb } from '../src/db/index.ts';
 import { migrate } from '../src/db/migrations.ts';
@@ -150,6 +150,14 @@ describe('audit log', () => {
 
 describe('rate limiting', () => {
   const limited = (yaml: string) => BASE_CONFIG + `rateLimit:\n  ${yaml}\n`;
+  // Windows are fixed; a run that crossed into the next minute would start counting again.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 0, 1));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('limits anonymous reads but not signed-in users', async () => {
     h = await harness(limited('public: { max: 3, window: 1m }'));
