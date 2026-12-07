@@ -169,10 +169,11 @@ maintenance:
 
 A window goes _scheduled_ → _in progress_ → _verifying_ → _completed_. It starts and completes on its own
 at the planned times (also from verifying); editors can post updates in between, for example to verify or
-to finish early. Recurring windows start and complete each occurrence on their own and take no manual
-updates. Services in a running window show maintenance, send no alerts and do not count against uptime;
-one that is still down or degraded when the window ends alerts right away. The channels hear about
-scheduling (when asked to), the reminder, the start, the end and posted updates; set
+to finish early. Moving a running or completed window to a later time schedules it again; that is not
+announced, so post an update to tell people. Recurring windows start and complete each occurrence on their
+own and take no manual updates. Services in a running window show maintenance, send no alerts and do not
+count against uptime; one that is still down or degraded when the window ends alerts right away. The
+channels hear about scheduling (when asked to), the reminder, the start, the end and posted updates; set
 `notifications.maintenance: false` to turn that off. A start or end noticed more than 15 minutes late,
 e.g. after downtime, is recorded without notifying. Each window has a public page at `/maintenance/<id>`;
 its description is Markdown. A window without services covers every service; deleting a service deletes

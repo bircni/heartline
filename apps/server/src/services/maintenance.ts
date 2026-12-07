@@ -270,7 +270,8 @@ export class MaintenanceService {
     });
     await this.reload(now);
     const m = this.get(id, now);
-    if (input.notify && input.endsAt.getTime() > now)
+    // A recurring window anchored in the past still has occurrences to announce.
+    if (input.notify && m.nextEndsAt !== null && m.nextEndsAt > now)
       await this.#emit({
         kind: 'scheduled',
         maintenance: m,
@@ -304,12 +305,36 @@ export class MaintenanceService {
       ...(patch.startsAt ? { starts_at: startsAt } : {}),
       ...(patch.endsAt ? { ends_at: endsAt } : {}),
       ...(patch.recurrence !== undefined ? { recurrence } : {}),
-      // Moving a completed one-off window into the future schedules it again.
-      ...(!recurrence && w.status === 'completed' && endsAt > now
-        ? { status: 'scheduled', started_at: null, completed_at: null }
-        : {}),
     };
     await this.#db.kysely.transaction().execute(async (trx) => {
+      // Moving a one-off window into the future schedules it again, also while it runs if its start moves
+      // later, so it stops covering the services until then; other edits keep a start posted by hand. The
+      // row decides, as the leader may have just started it, so this compares with the stored start.
+      const reschedule = trx
+        .updateTable('maintenances')
+        .set({ status: 'scheduled', started_at: null, completed_at: null })
+        .where('id', '=', id)
+        .where((eb) =>
+          startsAt > now
+            ? eb.or([
+                eb('status', '=', 'completed'),
+                eb.and([eb('status', '!=', 'scheduled'), eb('starts_at', '<', startsAt)]),
+              ])
+            : eb('status', '=', 'completed'),
+        );
+      if (!recurrence && endsAt > now && Number((await reschedule.executeTakeFirst()).numUpdatedRows) > 0)
+        await trx
+          .insertInto('maintenance_updates')
+          .values({
+            id: newId(),
+            maintenance_id: id,
+            status: 'scheduled',
+            message: SENTENCE.scheduled,
+            created_at: now,
+            author: null,
+            notify: 0,
+          })
+          .execute();
       if (Object.keys(changes).length)
         await trx.updateTable('maintenances').set(changes).where('id', '=', id).execute();
       if (patch.services) {

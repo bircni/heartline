@@ -152,6 +152,114 @@ describe('maintenance lifecycle', () => {
     expect(audit.filter((e: { actor: { via: string } }) => e.actor.via === 'system')).toHaveLength(4);
   });
 
+  it('schedules a running window again when it is moved into the future', async () => {
+    const { req, m } = await setup();
+    const now = Date.now();
+    const w: Maintenance = await (
+      await req('/admin/maintenance', 'POST', {
+        title: 'Postponed',
+        startsAt: new Date(now - 5 * MIN).toISOString(),
+        endsAt: new Date(now + HOUR).toISOString(),
+        services: ['web'],
+        notify: false,
+      })
+    ).json();
+    await m.tick(now);
+    expect(m.get(w.id, now)).toMatchObject({ status: 'in_progress', active: true });
+
+    const later = now + 7 * 24 * HOUR;
+    const moved: Maintenance = await (
+      await req(`/admin/maintenance/${w.id}`, 'PUT', {
+        startsAt: new Date(later).toISOString(),
+        endsAt: new Date(later + HOUR).toISOString(),
+      })
+    ).json();
+    expect(moved).toMatchObject({ status: 'scheduled', active: false, startedAt: null });
+    expect(moved.updates.map((u) => u.status)).toEqual(['scheduled', 'in_progress']);
+    await m.tick(now + MIN);
+    expect(m.isActive('web', now + 24 * HOUR)).toBe(false);
+    await m.tick(later + MIN);
+    expect(m.get(w.id, later + MIN)).toMatchObject({ status: 'in_progress', active: true });
+    expect(sentTitles()).toEqual(['Maintenance started: Postponed', 'Maintenance started: Postponed']);
+  });
+
+  it('schedules a window again when it is moved on a replica that has not seen it start yet', async () => {
+    const { req, m } = await setup();
+    const replica = new MaintenanceService(h!.runtime.db, h!.runtime.monitors);
+    const now = Date.now();
+    const w: Maintenance = await (
+      await req('/admin/maintenance', 'POST', {
+        title: 'Postponed',
+        startsAt: new Date(now + MIN).toISOString(),
+        endsAt: new Date(now + HOUR).toISOString(),
+        services: ['web'],
+        notify: false,
+      })
+    ).json();
+    await replica.reload(now);
+    await m.tick(now + 2 * MIN); // the leader starts it
+    expect(m.get(w.id, now + 2 * MIN).status).toBe('in_progress');
+
+    const later = now + 7 * 24 * HOUR;
+    const moved = await replica.update(
+      w.id,
+      { startsAt: new Date(later), endsAt: new Date(later + HOUR) },
+      now + 3 * MIN,
+    );
+    expect(moved).toMatchObject({ status: 'scheduled', active: false, startedAt: null });
+    await m.reload(now + 3 * MIN);
+    expect(m.isActive('web', now + 24 * HOUR)).toBe(false);
+    expect(m.get(w.id, now + 3 * MIN).updates.map((u) => u.status)).toEqual(['scheduled', 'in_progress']);
+  });
+
+  it('keeps a window started early running when an edit does not move it later', async () => {
+    const { req, m } = await setup();
+    const now = Date.now();
+    const startsAt = new Date(now + 30 * MIN).toISOString();
+    const endsAt = new Date(now + 2 * HOUR).toISOString();
+    const w: Maintenance = await (
+      await req('/admin/maintenance', 'POST', {
+        title: 'Upgrade',
+        startsAt,
+        endsAt,
+        services: ['web'],
+        notify: false,
+      })
+    ).json();
+    const started: Maintenance = await (
+      await req(`/admin/maintenance/${w.id}/updates`, 'POST', {
+        status: 'in_progress',
+        message: 'Starting early',
+        notify: false,
+      })
+    ).json();
+    expect(started).toMatchObject({ status: 'in_progress', active: true });
+
+    // A rename over MCP, the web form sending the unchanged times again, and more time at the end.
+    for (const edit of [
+      { title: 'Renamed' },
+      { title: 'Upgrade', description: null, startsAt, endsAt, recurrence: null, services: ['web'] },
+      { endsAt: new Date(now + 3 * HOUR).toISOString() },
+    ]) {
+      const edited: Maintenance = await (await req(`/admin/maintenance/${w.id}`, 'PUT', edit)).json();
+      expect(edited).toMatchObject({ status: 'in_progress', active: true, startedAt: started.startedAt });
+      expect(edited.updates.map((u) => u.status)).toEqual(['in_progress']);
+      expect(m.isActive('web')).toBe(true);
+    }
+  });
+
+  it('announces a recurring window whose first occurrence is already over', async () => {
+    const { req } = await setup();
+    const first = Date.now() - 3 * 24 * HOUR;
+    await req('/admin/maintenance', 'POST', {
+      title: 'Weekly patches',
+      startsAt: new Date(first).toISOString(),
+      endsAt: new Date(first + HOUR).toISOString(),
+      recurrence: 'FREQ=WEEKLY',
+    });
+    expect(sentTitles()).toEqual(['Maintenance scheduled: Weekly patches']);
+  });
+
   it('notices a start or end late without notifying', async () => {
     const { req, m } = await setup();
     const now = Date.now();
