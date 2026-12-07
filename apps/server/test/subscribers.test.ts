@@ -1,4 +1,5 @@
 import type { SubscriptionDto } from '@heartline/shared';
+import { sql } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SubscriberService } from '../src/services/subscribers.ts';
 import { ADMIN, type Harness, harness } from './helpers.ts';
@@ -157,6 +158,33 @@ describe('subscribers', () => {
     const cookie = await h.login();
     const list = await (await h.request('/api/v1/admin/subscribers', { cookie })).json();
     expect(list.find((s: { email: string }) => s.email === 'new@example.com').components).toEqual(['api']);
+  });
+
+  it('sign up the same address at once without an error or a second mail', async () => {
+    h = await harness(yaml());
+    const answers = await Promise.all(
+      [1, 2, 3].map(() =>
+        h!.request('/api/v1/subscribers', { method: 'POST', json: { email: 'twice@example.com' } }),
+      ),
+    );
+    expect(answers.map((r) => r.status)).toEqual([202, 202, 202]);
+    await h.runtime.subscribers.dispatch();
+    expect(h.mails.map((m) => m.to)).toEqual(['twice@example.com']);
+  });
+
+  it('get their link on the next try when it could not be queued', async () => {
+    h = await harness(yaml());
+    const db = h.runtime.db.kysely;
+    const signUp = () =>
+      h!.request('/api/v1/subscribers', { method: 'POST', json: { email: 'retry@example.com' } });
+    // The outbox write fails once, e.g. on a full disk.
+    await sql`create trigger outbox_down before insert on subscriber_deliveries
+      begin select raise(abort, 'disk full'); end`.execute(db);
+    expect((await signUp()).status).toBe(500);
+    await sql`drop trigger outbox_down`.execute(db);
+    expect((await signUp()).status).toBe(202);
+    await h.runtime.subscribers.dispatch();
+    expect(h.mails.map((m) => m.to)).toEqual(['retry@example.com']);
   });
 
   it('reject tampered, expired and stale links', async () => {

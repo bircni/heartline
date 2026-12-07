@@ -181,53 +181,44 @@ export class SubscriberService {
         : [...new Set(input.components)].filter((id) => this.#monitors.get(id));
     const events = this.#events(input.events);
     const db = this.#db.kysely;
-    let s = await db.selectFrom('subscribers').selectAll().where('email', '=', email).executeTakeFirst();
+    const s = await db
+      .selectFrom('subscribers')
+      .select(['id', 'status'])
+      .where('email', '=', email)
+      .executeTakeFirst();
     if (s?.status === 'active') {
-      if (!s.last_sent_at || now - s.last_sent_at > RESEND_MS) await this.#queue('manage', s.id, now);
+      await this.#queue('manage', s.id, now);
       return;
     }
-    await db.transaction().execute(async (trx) => {
-      if (!s) {
-        const row = {
-          id: newId(),
-          email,
-          status: 'pending' as const,
-          events: JSON.stringify(events),
-          all_components: components ? 0 : 1,
-          token_version: 1,
-          created_at: now,
-          confirmed_at: null,
-          unsubscribed_at: null,
-          last_sent_at: null,
-          last_error: null,
-        };
-        await trx.insertInto('subscribers').values(row).execute();
-        s = row;
-      } else {
-        await trx
-          .updateTable('subscribers')
-          .set({ status: 'pending', events: JSON.stringify(events), all_components: components ? 0 : 1 })
-          .where('id', '=', s.id)
-          .execute();
-      }
-      const id = s.id;
-      await trx.deleteFrom('subscriber_components').where('subscriber_id', '=', id).execute();
+    const choices = {
+      status: 'pending' as const,
+      events: JSON.stringify(events),
+      all_components: components ? 0 : 1,
+    };
+    const id = await db.transaction().execute(async (trx) => {
+      // One upsert, so sign-ups for the same address at the same time all succeed.
+      const row = await trx
+        .insertInto('subscribers')
+        .values({ id: newId(), email, ...choices, token_version: 1, created_at: now })
+        .onConflict((oc) => oc.column('email').doUpdateSet(choices))
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await trx.deleteFrom('subscriber_components').where('subscriber_id', '=', row.id).execute();
       for (const c of components ?? [])
         await trx
           .insertInto('subscriber_components')
-          .values({ subscriber_id: id, monitor_id: c })
+          .values({ subscriber_id: row.id, monitor_id: c })
           .onConflict((oc) => oc.columns(['subscriber_id', 'monitor_id']).doNothing())
           .execute();
       if (input.incidentId)
         await trx
           .insertInto('subscriber_incidents')
-          .values({ subscriber_id: id, incident_id: input.incidentId })
+          .values({ subscriber_id: row.id, incident_id: input.incidentId })
           .onConflict((oc) => oc.columns(['subscriber_id', 'incident_id']).doNothing())
           .execute();
+      return row.id;
     });
-    const current = s as SubscriberTable;
-    if (!current.last_sent_at || now - current.last_sent_at > RESEND_MS)
-      await this.#queue('confirm', current.id, now);
+    await this.#queue('confirm', id, now);
   }
 
   /** Confirms a sign-up; returns the manage token, so the confirm page can lead on to the settings. */
@@ -358,35 +349,39 @@ export class SubscriberService {
       .selectAll()
       .where('email', '=', email.trim().toLowerCase())
       .executeTakeFirst();
-    if (s?.status === 'active' && (!s.last_sent_at || now - s.last_sent_at > RESEND_MS))
-      await this.#queue('manage', s.id, now);
+    if (s?.status === 'active') await this.#queue('manage', s.id, now);
   }
 
+  /** Queues a confirmation or manage link, unless this address got a mail within RESEND_MS. */
   async #queue(kind: 'confirm' | 'manage', subscriberId: string, now: number): Promise<void> {
-    const id = newId();
-    await this.#db.kysely
-      .insertInto('subscriber_deliveries')
-      .values({
-        id,
-        kind,
-        event_id: null,
-        subscriber_id: subscriberId,
-        dedupe: id,
-        status: 'pending',
-        attempts: 0,
-        next_attempt_at: now,
-        locked_until: null,
-        sent_at: null,
-        error: null,
-        created_at: now,
-      })
-      .execute();
-    // Mark it right away, so a second request within RESEND_MS sends nothing more.
-    await this.#db.kysely
-      .updateTable('subscribers')
-      .set({ last_sent_at: now })
-      .where('id', '=', subscriberId)
-      .execute();
+    await this.#db.kysely.transaction().execute(async (trx) => {
+      // Mark the address first, so requests at the same time queue one mail between them.
+      const marked = await trx
+        .updateTable('subscribers')
+        .set({ last_sent_at: now })
+        .where('id', '=', subscriberId)
+        .where((eb) => eb.or([eb('last_sent_at', 'is', null), eb('last_sent_at', '<', now - RESEND_MS)]))
+        .executeTakeFirst();
+      if (!Number(marked.numUpdatedRows)) return;
+      const id = newId();
+      await trx
+        .insertInto('subscriber_deliveries')
+        .values({
+          id,
+          kind,
+          event_id: null,
+          subscriber_id: subscriberId,
+          dedupe: id,
+          status: 'pending',
+          attempts: 0,
+          next_attempt_at: now,
+          locked_until: null,
+          sent_at: null,
+          error: null,
+          created_at: now,
+        })
+        .execute();
+    });
   }
 
   // Admin -----------------------------------------------------------------------------------------------

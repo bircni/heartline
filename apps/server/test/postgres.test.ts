@@ -10,9 +10,15 @@ import { openDb } from '../src/db/index.ts';
 import type { Database } from '../src/db/schema.ts';
 import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
 
+/** BASE_CONFIG with a mail server, so visitors can subscribe. */
+const CONFIG = BASE_CONFIG.replace(
+  'notifiers:',
+  'notifiers:\n  - { id: mail, type: email, from: status@example.com, to: [ops@example.com], smtp: { host: smtp.example.com } }',
+);
+
 /** The same scenario against any Postgres: migrations, upserts, bigint timestamps, auth tables. */
 async function exercise(db: Db) {
-  const h = await harness(undefined, { db });
+  const h = await harness(CONFIG, { db });
   try {
     const web = h.runtime.monitors.require('web');
     const t = Date.now();
@@ -43,6 +49,13 @@ async function exercise(db: Db) {
     expect(await rl.take(rl.shared, 'pg-test', bucket, t)).toBeNull();
     expect(await rl.take(rl.shared, 'pg-test', bucket, t + 1)).toBeGreaterThan(0);
     expect(await rl.take(rl.shared, 'pg-test', bucket, t + 60_000)).toBeNull();
+    // Sign-up is an upsert and a conditional update: two at once both succeed and queue one mail.
+    const signUp = (email: string) => h.request('/api/v1/subscribers', { method: 'POST', json: { email } });
+    const answers = await Promise.all([signUp('pg@example.com'), signUp('pg@example.com')]);
+    expect(answers.map((r) => r.status)).toEqual([202, 202]);
+    expect(await db.kysely.selectFrom('subscriber_deliveries').select('kind').execute()).toEqual([
+      { kind: 'confirm' },
+    ]);
     expect((await h.request('/api/v1/admin/audit', { cookie })).status).toBe(200);
     // A monitor that leaves status.yaml is kept until the purge.
     const withoutApi = parseConfig(BASE_CONFIG.replace(/ {6}- \{ id: api.*\n/, ''), {});
