@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { log } from '../util/log.ts';
 import { type AppConfig, configSchema } from './schema.ts';
 
 export class ConfigError extends Error {}
@@ -24,6 +25,24 @@ export function interpolateEnv(value: unknown, env: NodeJS.ProcessEnv, path = ''
   return value;
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Paths of keys in `input` that are missing from `output`: the schema drops keys it does not know. Top-level
+ * `x-` keys are left out; like in docker-compose files, they hold anchors to merge elsewhere.
+ */
+function unknownKeys(input: unknown, output: unknown, path = ''): string[] {
+  if (Array.isArray(input) && Array.isArray(output))
+    return input.flatMap((v, i) => unknownKeys(v, output[i], `${path}[${i}]`));
+  if (!isObject(input) || !isObject(output)) return [];
+  return Object.entries(input).flatMap(([key, value]) => {
+    if (!path && key.startsWith('x-')) return [];
+    const at = path ? `${path}.${key}` : key;
+    return Object.hasOwn(output, key) ? unknownKeys(value, output[key], at) : [at];
+  });
+}
+
 export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env): AppConfig {
   let raw: unknown;
   try {
@@ -32,10 +51,15 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env):
   } catch (error) {
     throw new ConfigError(`status.yaml is not valid YAML: ${(error as Error).message}`);
   }
-  const result = configSchema.safeParse(interpolateEnv(raw, env));
+  const input = interpolateEnv(raw, env);
+  const result = configSchema.safeParse(input);
   if (!result.success) {
     throw new ConfigError(`status.yaml is invalid:\n${z.prettifyError(result.error)}`);
   }
+  // A misspelt key would otherwise fall back to its default without a word, e.g. `publc: false`.
+  const unknown = unknownKeys(input, result.data);
+  if (unknown.length)
+    log.warn('status.yaml has keys heartline does not know; they are ignored', { keys: unknown });
   return result.data;
 }
 

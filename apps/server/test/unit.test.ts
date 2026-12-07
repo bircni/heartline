@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { formatDuration, monitorSpecSchema, parseDuration } from '@heartline/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { effectiveScope, roleFromGroups } from '../src/auth/roles.ts';
 import { evaluateResponse } from '../src/checks/http.ts';
@@ -15,6 +15,7 @@ import { dayState, uptimeOf } from '../src/services/queries.ts';
 import { nextState, p95 } from '../src/status/engine.ts';
 import { dayKey } from '@heartline/shared';
 import { newOrderedId } from '../src/util/ids.ts';
+import { log } from '../src/util/log.ts';
 import { dayRange, lastDays } from '../src/util/time.ts';
 
 const rollup = (
@@ -92,6 +93,61 @@ groups:
       interval: 15_000,
       notify: ['teams'],
     });
+  });
+
+  it('does not warn about anchors kept under a top-level x- key', () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const cfg = parseConfig(`
+x-ssh: &ssh { type: tcp, port: 22, interval: 15s }
+groups:
+  - name: Web
+    monitors:
+      - { <<: *ssh, id: a, name: A, host: a.example }
+`);
+    expect(cfg.groups[0]?.monitors[0]).toMatchObject({ port: 22, interval: 15_000 });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('warns about keys it does not know', () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    parseConfig(`
+site: { title: Status, publc: false }
+groups:
+  - name: Web
+    monitor:
+      - { id: a, name: A, type: tcp, host: a.example, port: 22 }
+    monitors:
+      - { id: b, name: B, type: tls, host: b.example, degradedAfter: 1s, headers: { x-a: b } }
+`);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('ignored'), {
+      keys: [
+        'site.publc',
+        'groups[0].monitor',
+        'groups[0].monitors[0].degradedAfter',
+        'groups[0].monitors[0].headers',
+      ],
+    });
+    // The shipped configs use most fields; none of them may warn.
+    warn.mockClear();
+    const env = {
+      ADMIN_PASSWORD: 'a-long-password',
+      TEAMS_WEBHOOK_URL: 'https://hooks.example/teams',
+      SMTP_USER: 'u',
+      SMTP_PASSWORD: 'p',
+      GITEA_CLIENT_ID: 'id',
+      GITEA_CLIENT_SECRET: 'secret',
+    };
+    for (const file of [
+      'status.example.yaml',
+      'deploy/docker/status.yaml',
+      'deploy/kustomize/base/status.yaml',
+      'dev/status.yaml',
+      'dev/demo/status.yaml',
+    ])
+      parseConfig(readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8'), env);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('rejects an unknown time zone', () => {
