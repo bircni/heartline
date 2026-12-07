@@ -294,6 +294,24 @@ describe('subscribers', () => {
     expect(h.mails.map((m) => m.subject)).toEqual(['Resolved: Database', 'Scheduled maintenance: Upgrade']);
   });
 
+  it('follow only incidents that exist', async () => {
+    h = await harness(yaml());
+    const cookie = await h.login();
+    const i = await incident(cookie, { title: 'Real', notify: false });
+    await subscribe('one@example.com', { incidentId: 'made-up' });
+    const manageToken = await subscribe('many@example.com');
+    const follow = (incidents: string[]) =>
+      h!.request('/api/v1/subscribers/me', {
+        method: 'PATCH',
+        headers: { 'x-subscriber-token': manageToken },
+        json: { incidents },
+      });
+    expect((await follow(['x'.repeat(101)])).status).toBe(400);
+    expect((await follow([i.id, 'made-up', i.id])).status).toBe(200);
+    const rows = await h.runtime.db.kysely.selectFrom('subscriber_incidents').select('incident_id').execute();
+    expect(rows).toEqual([{ incident_id: i.id }]);
+  });
+
   it('send at most ratePerMinute, retry failures and never twice', async () => {
     h = await harness(yaml('  email: { ratePerMinute: 2 }'));
     const cookie = await h.login();

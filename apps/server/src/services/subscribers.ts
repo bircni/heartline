@@ -210,10 +210,17 @@ export class SubscriberService {
           .values({ subscriber_id: row.id, monitor_id: c })
           .onConflict((oc) => oc.columns(['subscriber_id', 'monitor_id']).doNothing())
           .execute();
-      if (input.incidentId)
+      const followed =
+        input.incidentId &&
+        (await trx
+          .selectFrom('incidents')
+          .select('id')
+          .where('id', '=', input.incidentId)
+          .executeTakeFirst());
+      if (followed)
         await trx
           .insertInto('subscriber_incidents')
-          .values({ subscriber_id: row.id, incident_id: input.incidentId })
+          .values({ subscriber_id: row.id, incident_id: followed.id })
           .onConflict((oc) => oc.columns(['subscriber_id', 'incident_id']).doNothing())
           .execute();
       return row.id;
@@ -303,10 +310,13 @@ export class SubscriberService {
       }
       if (prefs.incidents) {
         await trx.deleteFrom('subscriber_incidents').where('subscriber_id', '=', s.id).execute();
-        for (const i of new Set(prefs.incidents))
+        const known = prefs.incidents.length
+          ? await trx.selectFrom('incidents').select('id').where('id', 'in', prefs.incidents).execute()
+          : [];
+        for (const i of known)
           await trx
             .insertInto('subscriber_incidents')
-            .values({ subscriber_id: s.id, incident_id: i })
+            .values({ subscriber_id: s.id, incident_id: i.id })
             .execute();
       }
     });

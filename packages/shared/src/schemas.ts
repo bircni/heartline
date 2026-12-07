@@ -509,7 +509,7 @@ export const subscriberPrefsSchema = z.object({
   events: z.array(subscriberEventSchema).optional(),
   components: z.union([z.literal('all'), z.array(z.string()).max(500)]).optional(),
   /** Incidents followed one by one; send the full list. */
-  incidents: z.array(z.string()).max(100).optional(),
+  incidents: z.array(z.string().max(100)).max(100).optional(),
 });
 
 /** A status update on a one-off maintenance window. */
