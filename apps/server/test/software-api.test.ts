@@ -182,6 +182,11 @@ describe('software inventory', () => {
     const badge = await h.request('/api/v1/badge/git.svg?kind=version');
     expect(badge.status).toBe(200);
     expect(await badge.text()).toContain('v1.22.0');
+    expect(badge.headers.get('cache-control')).toBe('public, max-age=60');
+    expect(badge.headers.get('vary')).toBe('Cookie, Authorization');
+    // Signed in, the colour shows the urgency: shared caches must not keep that for anonymous visitors.
+    const own = await h.request('/api/v1/badge/git.svg?kind=version', { cookie });
+    expect(own.headers.get('cache-control')).toBe('private, max-age=60');
 
     // Signed in: everything.
     const full = (await (

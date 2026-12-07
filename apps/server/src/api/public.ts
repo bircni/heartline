@@ -210,7 +210,9 @@ export function publicRoutes(app: AppContext) {
     const id = c.req.param('id').replace(/\.svg$/, '');
     const days = daysParam(c.req.query('days'), 30);
     const s = (await app.queries.summaries(days)).find((x) => x.id === id);
-    c.header('cache-control', 'max-age=60');
+    // Signed in, a version badge shows the urgency (and private pages anything at all): never for shared caches.
+    c.header('cache-control', c.get('principal') ? 'private, max-age=60' : 'public, max-age=60');
+    c.header('vary', 'Cookie, Authorization');
     c.header('content-type', 'image/svg+xml');
     if (!s) return c.body(badgeSvg('status', 'unknown', BADGE_COLORS.none as string), 404);
     if (c.req.query('kind') === 'version') {
