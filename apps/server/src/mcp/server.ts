@@ -317,7 +317,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id }) =>
       guard('write', async () => {
-        const outcome = await app.scheduler.runNow(app.monitors.require(id));
+        const outcome = await app.scheduler.runNow(await app.monitors.requireFresh(id));
         return ok(outcome ?? { message: 'a check is already running' });
       }),
   );
@@ -357,6 +357,8 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     async ({ group, spec }) =>
       guard('admin', async () => {
         const parsed = monitorSpecSchema.parse(spec);
+        // Another replica may have created this id, or a service it depends on, since the last refresh.
+        await app.monitors.reload();
         validateMonitorSpec(parsed, app);
         const g = await groupFor(app, { group }, actor);
         const m = await app.monitors.create(parsed, g.id);
@@ -384,6 +386,8 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id, group, spec }) =>
       guard('admin', async () => {
+        // Another replica may have changed the secrets since the last refresh; keep the stored ones.
+        await app.monitors.reload();
         const parsed = restoreSecrets(monitorSpecSchema.parse(spec), app.monitors.get(id)?.spec);
         validateMonitorSpec(parsed, app);
         if (app.monitors.require(id).source === 'config')
@@ -411,7 +415,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id }) =>
       guard('admin', async () => {
-        const m = app.monitors.require(id);
+        const m = await app.monitors.requireFresh(id);
         if (m.spec.type === 'push' && m.spec.token)
           throw new ConflictError('this monitor has a fixed token in status.yaml');
         const token = await app.push.rotate(id);
@@ -543,13 +547,12 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id }) =>
       guard('admin', async () => {
-        const name = app.monitors.get(id)?.name ?? id;
-        await app.monitors.remove(id);
+        const m = await app.monitors.remove(id);
         await audit({
           action: 'monitor.delete',
           entityType: 'monitor',
           entityId: id,
-          summary: `Deleted monitor ${name}`,
+          summary: `Deleted monitor ${m.name}`,
         });
         return ok({ id, deleted: true }, 'Monitor deleted.');
       }),
@@ -929,7 +932,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     async ({ id }) =>
       guard('write', async () => {
         if (!id) return ok(await app.software.refreshAll(true), 'Refresh finished.');
-        const m = app.monitors.require(id);
+        const m = await app.monitors.requireFresh(id);
         if (!m.spec.software) return fail(`service "${id}" has no software block`);
         await app.software.probeNow(m);
         return ok(await app.software.refreshMonitor(id, true), 'Refreshed.');

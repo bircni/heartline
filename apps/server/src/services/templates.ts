@@ -38,6 +38,8 @@ const columns = (t: TemplateInput) => ({
 export class TemplateService {
   readonly #db: Db;
   #templates: TemplateDto[] = [];
+  #reloadStarted = 0;
+  #reloadApplied = 0;
 
   constructor(db: Db) {
     this.#db = db;
@@ -54,12 +56,16 @@ export class TemplateService {
   }
 
   async reload(): Promise<void> {
+    // A slow reload must not overwrite the result of one that started after it (e.g. right after a change).
+    const seq = ++this.#reloadStarted;
     const rows = await this.#db.kysely
       .selectFrom('templates')
       .selectAll()
       .orderBy('position')
       .orderBy('name')
       .execute();
+    if (seq < this.#reloadApplied) return;
+    this.#reloadApplied = seq;
     this.#templates = rows.map(toDto);
   }
 

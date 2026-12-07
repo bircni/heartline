@@ -220,7 +220,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
 
   let configTimer: NodeJS.Timeout | null = null;
   let reloading: Promise<void> | null = null;
-  let maintenanceTimer: NodeJS.Timeout | null = null;
+  let refreshTimer: NodeJS.Timeout | null = null;
   let tickTimer: NodeJS.Timeout | null = null;
 
   const runtime: Runtime = {
@@ -250,13 +250,15 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
       await scheduler.start();
       software.start();
       subscribers.start();
-      // Maintenance windows can be edited by another replica; refresh the cache regularly.
-      maintenanceTimer = setInterval(() => {
+      // Other replicas change monitors, maintenance windows, groups and templates too. Refresh the caches
+      // regularly, so the replica that runs the checks picks up new, paused and deleted monitors.
+      refreshTimer = setInterval(() => {
+        void monitors.reload().catch(() => {});
         void maintenance.reload().catch(() => {});
         void groups.reload().catch(() => {});
         void templates.reload().catch(() => {});
-      }, 60_000);
-      maintenanceTimer.unref();
+      }, 15_000);
+      refreshTimer.unref();
       // Starts, ends and reminders of maintenance windows; only the leader moves them along.
       tickTimer = setInterval(() => {
         if (scheduler.isLeader)
@@ -325,7 +327,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
     async stop() {
       if (configTimer) clearInterval(configTimer);
       await reloading;
-      if (maintenanceTimer) clearInterval(maintenanceTimer);
+      if (refreshTimer) clearInterval(refreshTimer);
       if (tickTimer) clearInterval(tickTimer);
       await software.stop();
       await subscribers.stop();

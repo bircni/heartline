@@ -99,6 +99,10 @@ export class MonitorService {
   /** Names of monitors that left status.yaml, for incidents and maintenance that still list them. */
   #removed = new Map<string, string>();
   #listeners = new Set<() => void>();
+  #reloadStarted = 0;
+  #reloadApplied = 0;
+  /** Ids of stored specs that do not parse, already reported. */
+  #invalid = new Set<string>();
 
   constructor(db: Db) {
     this.#db = db;
@@ -121,6 +125,12 @@ export class MonitorService {
     const m = this.get(id);
     if (!m) throw new NotFoundError(`service "${id}" not found`);
     return m;
+  }
+
+  /** Like `require`, but reloads first: another replica may have created or changed it since the last refresh. */
+  async requireFresh(id: string): Promise<LoadedMonitor> {
+    await this.reload();
+    return this.require(id);
   }
 
   /** Display name of a service, also of one that left status.yaml; the id if there is none. */
@@ -218,6 +228,8 @@ export class MonitorService {
   }
 
   async reload(): Promise<void> {
+    // A slow reload must not overwrite the result of one that started after it (e.g. right after a change).
+    const seq = ++this.#reloadStarted;
     // Group order first, then each monitor's place in its group.
     const rows = await this.#db.kysely
       .selectFrom('monitors')
@@ -229,8 +241,11 @@ export class MonitorService {
       .orderBy('monitors.position')
       .orderBy('monitors.name')
       .execute();
+    if (seq < this.#reloadApplied) return;
+    this.#reloadApplied = seq;
     const next: LoadedMonitor[] = [];
     const removed = new Map<string, string>();
+    const invalid = new Set<string>();
     for (const r of rows) {
       if (r.source === 'removed') {
         removed.set(r.id, r.name);
@@ -238,7 +253,9 @@ export class MonitorService {
       }
       const parsed = storedMonitorSpecSchema.safeParse(JSON.parse(r.spec));
       if (!parsed.success) {
-        log.error('stored monitor spec is invalid, skipping', { id: r.id });
+        // Reloads run every few seconds; say it once per broken spec.
+        if (!this.#invalid.has(r.id)) log.error('stored monitor spec is invalid, skipping', { id: r.id });
+        invalid.add(r.id);
         continue;
       }
       next.push({
@@ -254,6 +271,7 @@ export class MonitorService {
     }
     this.#monitors = next;
     this.#removed = removed;
+    this.#invalid = invalid;
     for (const fn of this.#listeners) fn();
   }
 
@@ -309,15 +327,17 @@ export class MonitorService {
     return this.require(id);
   }
 
-  async remove(id: string): Promise<void> {
-    const current = this.require(id);
+  /** Deletes a UI-managed monitor and returns it as it was. */
+  async remove(id: string): Promise<LoadedMonitor> {
+    const current = await this.requireFresh(id);
     if (current.source === 'config') throw new ConflictError('this service is managed in status.yaml');
     await this.#db.kysely.transaction().execute((trx) => purgeMonitorRows(trx, id));
     await this.reload();
+    return current;
   }
 
   async setPaused(id: string, paused: boolean): Promise<LoadedMonitor> {
-    this.require(id);
+    await this.requireFresh(id);
     await this.#db.kysely
       .updateTable('monitors')
       .set({ paused: paused ? 1 : 0, updated_at: Date.now() })

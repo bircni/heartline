@@ -93,7 +93,8 @@ kubectl apply -k deploy/kustomize/overlays/postgres   # two replicas, DATABASE_U
 ```
 
 Create the `heartline` Secret first ([example](deploy/kustomize/base/secret.example.yaml)). Run more
-than one replica only with Postgres. Ping checks as non-root need the pod sysctl
+than one replica only with Postgres; a change made through one replica reaches the others within 15
+seconds. Ping checks as non-root need the pod sysctl
 `net.ipv4.ping_group_range: "0 2147483647"`. The container runs as UID 1000 with a read-only root
 filesystem.
 

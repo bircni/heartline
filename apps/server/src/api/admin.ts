@@ -62,6 +62,8 @@ export async function groupFor(
   input: { groupId?: string; group?: string },
   actor: Actor,
 ): Promise<GroupDto> {
+  // Another replica may have created the group since the last refresh.
+  await app.groups.reload();
   if (input.groupId) {
     const g = app.groups.get(input.groupId);
     if (!g) throw new ValidationError(`unknown group "${input.groupId}"`);
@@ -130,6 +132,8 @@ export function adminRoutes(app: AppContext) {
   });
   r.post('/monitors', admin, async (c) => {
     const input = await body(c, monitorInputSchema);
+    // Another replica may have created this id, or a service it depends on, since the last refresh.
+    await app.monitors.reload();
     validateMonitorSpec(input.spec, app);
     const group = await groupFor(app, input, principalOf(c));
     const m = await app.monitors.create(input.spec, group.id);
@@ -150,6 +154,8 @@ export function adminRoutes(app: AppContext) {
   });
   r.put('/monitors/:id', admin, async (c) => {
     const input = await body(c, monitorInputSchema);
+    // Another replica may have changed the secrets since the last refresh; keep the stored ones.
+    await app.monitors.reload();
     const spec = restoreSecrets(input.spec, app.monitors.get(c.req.param('id'))?.spec);
     validateMonitorSpec(spec, app);
     // Checked before a new group is created for the update, so a refused update leaves no group behind.
@@ -167,7 +173,7 @@ export function adminRoutes(app: AppContext) {
     return c.json((await adminMonitors()).find((x) => x.id === c.req.param('id')));
   });
   r.post('/monitors/:id/push-token', admin, async (c) => {
-    const m = app.monitors.require(c.req.param('id'));
+    const m = await app.monitors.requireFresh(c.req.param('id'));
     if (m.spec.type === 'push' && m.spec.token)
       throw new ConflictError('this monitor has a fixed token in status.yaml');
     const token = await app.push.rotate(m.id);
@@ -180,19 +186,17 @@ export function adminRoutes(app: AppContext) {
     return c.json({ token, url: `${app.env.baseUrl}/api/v1/push/${token}` });
   });
   r.delete('/monitors/:id', admin, async (c) => {
-    const id = c.req.param('id');
-    const name = app.monitors.get(id)?.name ?? id;
-    await app.monitors.remove(id);
+    const m = await app.monitors.remove(c.req.param('id'));
     await audit(c, {
       action: 'monitor.delete',
       entityType: 'monitor',
-      entityId: id,
-      summary: `Deleted monitor ${name}`,
+      entityId: m.id,
+      summary: `Deleted monitor ${m.name}`,
     });
     return c.body(null, 204);
   });
   r.post('/monitors/:id/run', write, async (c) => {
-    const m = app.monitors.require(c.req.param('id'));
+    const m = await app.monitors.requireFresh(c.req.param('id'));
     const outcome = await app.scheduler.runNow(m);
     return c.json(outcome ?? { status: null, latencyMs: null, message: 'a check is already running' });
   });
@@ -209,7 +213,7 @@ export function adminRoutes(app: AppContext) {
     return c.json((await adminMonitors()).find((x) => x.id === m.id));
   });
   r.post('/monitors/:id/software/refresh', write, async (c) => {
-    const m = app.monitors.require(c.req.param('id'));
+    const m = await app.monitors.requireFresh(c.req.param('id'));
     if (!m.spec.software) throw new BadRequestError('this service has no software block');
     await app.software.probeNow(m);
     return c.json(await app.software.refreshMonitor(m.id, true));

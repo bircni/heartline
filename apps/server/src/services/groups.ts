@@ -29,6 +29,8 @@ const toDto = (r: MonitorGroupTable): GroupDto => ({
 export class GroupService {
   readonly #db: Db;
   #groups: GroupDto[] = [];
+  #reloadStarted = 0;
+  #reloadApplied = 0;
 
   constructor(db: Db) {
     this.#db = db;
@@ -56,12 +58,16 @@ export class GroupService {
   }
 
   async reload(): Promise<void> {
+    // A slow reload must not overwrite the result of one that started after it (e.g. right after a change).
+    const seq = ++this.#reloadStarted;
     const rows = await this.#db.kysely
       .selectFrom('monitor_groups')
       .selectAll()
       .orderBy('position')
       .orderBy('name')
       .execute();
+    if (seq < this.#reloadApplied) return;
+    this.#reloadApplied = seq;
     this.#groups = rows.map(toDto);
   }
 
