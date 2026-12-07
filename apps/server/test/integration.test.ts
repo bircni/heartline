@@ -473,6 +473,13 @@ describe('status engine', () => {
     expect(lines[0]).toMatch(/^service,day,state,uptime_percent/);
     expect(lines).toHaveLength(3);
     expect(lines[2]).toMatch(/^web,\d{4}-\d{2}-\d{2},operational,100,1,1,0,0,0,100,/);
+    expect(res.headers.get('content-disposition')).toBe('attachment; filename="web-2d.csv"');
+    // An unknown service is a plain 404, and what the path says never reaches the header.
+    for (const id of ['nope%22%3B%20x%3D', 'nope%0d%0aX-Evil:%201']) {
+      const missing = await h.request(`/api/v1/services/${id}/report.csv`);
+      expect(missing.status).toBe(404);
+      expect(missing.headers.get('content-disposition')).toBeNull();
+    }
   });
 });
 

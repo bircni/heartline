@@ -158,8 +158,10 @@ export function publicRoutes(app: AppContext) {
 
   r.get('/services/:id/report.csv', async (c) => {
     const { days, end, to } = range(c, 90);
-    c.header('content-disposition', csvName(c.req.param('id'), days, to));
-    return c.body(await app.queries.csv(c.req.param('id'), days, end), 200, {
+    // A known service first: its id is safe in the file name, unlike whatever the path holds.
+    const { id } = app.monitors.require(c.req.param('id'));
+    c.header('content-disposition', csvName(id, days, to));
+    return c.body(await app.queries.csv(id, days, end), 200, {
       'content-type': 'text/csv; charset=utf-8',
     });
   });
