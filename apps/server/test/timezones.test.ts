@@ -78,6 +78,17 @@ describe('a site far east of UTC', () => {
     ]);
   });
 
+  it('puts each daily latency point inside its local day', async () => {
+    await inZone(AUCKLAND);
+    // Beyond the raw retention, the latency chart has one point per day.
+    const detail = await get<ServiceDetail>('/api/v1/services/web?days=3&to=2026-01-31');
+    expect(detail.seriesBucketMs).toBe(86_400_000);
+    expect(detail.series.map((p) => dayKey(p.at, AUCKLAND))).toEqual(detail.bars.map((b) => b.day));
+    // The chart spans the whole days of the bars; no point falls off its right edge.
+    const end = detail.rangeStart + detail.bars.length * 86_400_000;
+    expect(detail.series.every((p) => p.at > detail.rangeStart && p.at < end)).toBe(true);
+  });
+
   it('repeats a weekly window on its local weekday and time', async () => {
     await inZone(AUCKLAND);
     // Monday 5 January, 01:00 in Auckland: a Sunday in UTC.
@@ -126,6 +137,8 @@ describe('days on which daylight saving time changes', () => {
       [day, 2, 'operational'],
       [addDays(day, 1), 1, 'down'],
     ]);
+    expect(detail.seriesBucketMs).toBe(86_400_000);
+    expect(detail.series.map((p) => dayKey(p.at, timeZone))).toEqual([day, addDays(day, 1)]);
   });
 
   it('keep failures in a recurring window marked as maintenance in the trace', async () => {

@@ -425,9 +425,14 @@ export class QueryService {
     const span = daysCount * 86_400_000;
     // Raw results only reach back `rawRetentionDays` from now, so older ranges use the daily rollups.
     if (now - (end - span) > this.#d.rawRetentionDays() * 86_400_000) {
+      // The middle of the day in the site time zone; noon UTC is already the next day from UTC+12 on.
+      const middle = (day: string) => {
+        const [from, to] = dayRange(day, this.#d.site().timezone);
+        return (from + to) / 2;
+      };
       return {
         points: bars.map((b) => ({
-          at: Date.parse(`${b.day}T12:00:00Z`),
+          at: middle(b.day),
           avgLatencyMs: b.avgLatencyMs,
           highLatencyMs: b.p95LatencyMs,
           state: null,

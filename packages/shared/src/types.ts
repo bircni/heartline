@@ -236,6 +236,7 @@ export interface CheckResultDto {
 }
 
 export interface LatencyPoint {
+  /** The middle of the bucket; for daily points, the middle of the day in the site time zone. */
   at: number;
   avgLatencyMs: number | null;
   /** p95 for daily points, the slowest check for finer buckets. */
