@@ -75,6 +75,25 @@ describe('config', () => {
     expect(() => parseConfig(yaml)).toThrow(/duplicate monitor id "a"[\s\S]*|unknown notifier "nope"/);
   });
 
+  it('applies YAML merge keys', () => {
+    const cfg = parseConfig(`
+notifiers:
+  - { id: teams, type: teams, webhookUrl: "https://hooks.example/teams" }
+groups:
+  - name: Web
+    monitors:
+      - &tcp { id: a, name: A, type: tcp, host: a.example, port: 22, interval: 15s, notify: [teams] }
+      - { <<: *tcp, id: b, name: B, host: b.example }
+`);
+    expect(cfg.groups[0]?.monitors[1]).toMatchObject({
+      id: 'b',
+      host: 'b.example',
+      port: 22,
+      interval: 15_000,
+      notify: ['teams'],
+    });
+  });
+
   it('rejects an unknown time zone', () => {
     expect(() => parseConfig('site: { timezone: Europe/Berln }')).toThrow(/site\.timezone/);
     expect(parseConfig('site: { timezone: America/New_York }').site.timezone).toBe('America/New_York');

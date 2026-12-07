@@ -27,7 +27,8 @@ export function interpolateEnv(value: unknown, env: NodeJS.ProcessEnv, path = ''
 export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env): AppConfig {
   let raw: unknown;
   try {
-    raw = parse(text) ?? {};
+    // `<<: *defaults` is a plain key in YAML 1.2; merging it is what people writing it expect.
+    raw = parse(text, { merge: true }) ?? {};
   } catch (error) {
     throw new ConfigError(`status.yaml is not valid YAML: ${(error as Error).message}`);
   }

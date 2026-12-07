@@ -1,6 +1,7 @@
 # Configuration
 
 Everything lives in one `status.yaml`; `${VAR}` and `${VAR:-default}` are read from the environment.
+YAML anchors and merge keys (`<<: *defaults`) work for settings several monitors share.
 Monitors defined there are read-only in the UI. The file reloads automatically, including ConfigMap
 updates. [`status.example.yaml`](../status.example.yaml) is a complete starting point. The `auth` block
 (local accounts, seeded users, OIDC sign-in) is described in [auth.md](auth.md), `software` in
