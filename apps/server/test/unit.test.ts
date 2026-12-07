@@ -542,4 +542,26 @@ describe('environment', () => {
     expect(() => checkSecret(real)).not.toThrow();
     expect(real.authSecret).toBe('f'.repeat(48));
   });
+
+  it('refuses values that make no sense, naming the variable', () => {
+    expect(readEnv({ PORT: '' }).port).toBe(3000);
+    expect(readEnv({ PORT: '8080', BASE_URL: '' }).baseUrl).toBe('http://localhost:8080');
+    expect(() => readEnv({ PORT: 'abc' })).toThrow(/PORT must be a port number/);
+    expect(() => readEnv({ PORT: '0' })).toThrow(/PORT must be a port number/);
+    expect(() => readEnv({ BASE_URL: 'status.example.com' })).toThrow(/BASE_URL must be an http\(s\) URL/);
+    expect(() => readEnv({ BASE_URL: 'ftp://status.example.com' })).toThrow(/BASE_URL must be/);
+    expect(readEnv({ MCP_ENABLED: 'off', HEARTLINE_OFFLINE: ' On ' })).toMatchObject({
+      mcpEnabled: false,
+      offline: true,
+    });
+    expect(readEnv({ MCP_ENABLED: '', HEARTLINE_OFFLINE: '' })).toMatchObject({
+      mcpEnabled: true,
+      offline: false,
+    });
+    expect(readEnv({ MCP_ENABLED: 'Disabled', HEARTLINE_OFFLINE: 'enabled' })).toMatchObject({
+      mcpEnabled: false,
+      offline: true,
+    });
+    expect(() => readEnv({ MCP_ENABLED: 'maybe' })).toThrow(/MCP_ENABLED must be true or false/);
+  });
 });

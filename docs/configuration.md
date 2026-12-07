@@ -398,6 +398,9 @@ proxies alone, or they can send their own header.
 
 `AUTH_SECRET` may also be given as `BETTER_AUTH_SECRET`; `site.baseUrl` in the config wins over `BASE_URL`.
 Proxy variables are read in either case; `NODE_USE_ENV_PROXY` is not needed. `ignoreTls` checks go through the proxy too, without verifying the target's certificate.
+Switches such as `MCP_ENABLED` take `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off` or `enabled`/`disabled`;
+heartline does not start with another value, a `PORT` outside 1–65535 or a `BASE_URL` that is not an
+http(s) URL.
 
 Without `NODE_ENV=production` and with a loopback `BASE_URL` (`localhost`, `127.0.0.1`, `[::1]`), heartline
 runs for development: without `AUTH_SECRET` it uses a public development secret, and it trusts the Vite dev

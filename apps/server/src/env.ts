@@ -60,9 +60,25 @@ export function basePathOf(baseUrl: string): string {
   return new URL(baseUrl).pathname.replace(/\/+$/, '');
 }
 
+/** A switch such as MCP_ENABLED; unset or empty keeps the default. */
+function flag(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
+  const value = env[name]?.trim().toLowerCase();
+  if (!value) return fallback;
+  if (['1', 'true', 'yes', 'on', 'enabled'].includes(value)) return true;
+  if (['0', 'false', 'no', 'off', 'disabled'].includes(value)) return false;
+  throw new ConfigError(`${name} must be true or false, not "${env[name]}"`);
+}
+
 export function readEnv(env: NodeJS.ProcessEnv = process.env): Env {
   const isProduction = env.NODE_ENV === 'production';
-  const port = Number(env.PORT ?? 3000);
+  const port = env.PORT?.trim() ? Number(env.PORT) : 3000;
+  if (!Number.isInteger(port) || port < 1 || port > 65_535)
+    throw new ConfigError(`PORT must be a port number from 1 to 65535, not "${env.PORT}"`);
+  const baseUrl = env.BASE_URL?.trim() || `http://localhost:${port}`;
+  if (!['http:', 'https:'].includes(URL.parse(baseUrl)?.protocol ?? ''))
+    throw new ConfigError(
+      `BASE_URL must be an http(s) URL such as https://status.example.com, not "${baseUrl}"`,
+    );
   const secret = env.AUTH_SECRET || env.BETTER_AUTH_SECRET;
   return {
     port,
@@ -71,13 +87,13 @@ export function readEnv(env: NodeJS.ProcessEnv = process.env): Env {
     configPath: resolve(env.CONFIG_PATH ?? 'status.yaml'),
     pluginsDir: resolve(env.PLUGINS_DIR ?? 'plugins'),
     webDist: env.WEB_DIST === '' ? null : resolve(env.WEB_DIST ?? '../web/dist'),
-    baseUrl: (env.BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
+    baseUrl: baseUrl.replace(/\/$/, ''),
     internalUrl: `http://127.0.0.1:${port}`,
     authSecret: secret || DEV_SECRET,
     isProduction,
     nvdApiKey: env.NVD_API_KEY?.trim() || null,
-    offline: ['1', 'true', 'yes'].includes((env.HEARTLINE_OFFLINE ?? '').toLowerCase()),
+    offline: flag(env, 'HEARTLINE_OFFLINE', false),
     githubToken: env.GITHUB_TOKEN?.trim() || null,
-    mcpEnabled: !['0', 'false', 'no', 'off'].includes((env.MCP_ENABLED ?? '').trim().toLowerCase()),
+    mcpEnabled: flag(env, 'MCP_ENABLED', true),
   };
 }
