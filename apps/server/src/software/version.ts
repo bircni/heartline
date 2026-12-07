@@ -137,6 +137,23 @@ const VERSION_SHAPE = /^(?:\d|RELEASE\.\d)[0-9A-Za-z.-]*$/;
 /** True for a cleaned string that looks like a version rather than a word (`testing`, `latest`). */
 export const isVersion = (v: string): boolean => VERSION_SHAPE.test(v);
 
+/** Words that name no release. */
+const PLACEHOLDERS = new Set(['latest', 'stable', 'unknown']);
+
+/**
+ * Looser than `isVersion`, for cleaned versions a push, a plugin or the config reports: a commit hash or
+ * `r1234` is kept, a placeholder word or a value starting with `-` or `.` is not.
+ */
+export const isReportedVersion = (v: string): boolean =>
+  /^[0-9A-Za-z]/.test(v) && !PLACEHOLDERS.has(v.toLowerCase());
+
+/**
+ * Cleans a version a push, a plugin or the config reports, which may be a tool's whole `--version` line:
+ * the first word that looks like a version (`myapp 1.2.3` → `1.2.3`), otherwise the first word.
+ */
+export const cleanReportedVersion = (raw: string): string =>
+  raw.trim().split(/\s+/).map(cleanVersion).find(isVersion) ?? cleanVersion(raw);
+
 /**
  * Pulls a version out of a response: a header, a JSON path or the body, optionally refined by a regex
  * whose capture groups are joined with dots (`{"major":1,"minor":2}` → `1.2`).

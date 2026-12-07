@@ -13,6 +13,7 @@ import { fixedAfter, matchedRange, parseOsvQuery, parseOsvVuln } from '../src/so
 import { parseReleases, parseTags, pickLatest } from '../src/software/sources/releases.ts';
 import { URGENCY_RANK, computeUrgency } from '../src/software/urgency.ts';
 import {
+  cleanReportedVersion,
   cleanVersion,
   compareVersions,
   extractVersion,
@@ -40,6 +41,13 @@ describe('version strings', () => {
     expect(cleanVersion('11.0.1+gitea-1.22.0')).toBe('11.0.1');
     expect(cleanVersion('  16.2 (Debian) ')).toBe('16.2');
     expect(cleanVersion('"1.33.2"')).toBe('1.33.2');
+  });
+  it('finds the version in a reported `--version` line and keeps other names', () => {
+    expect(cleanReportedVersion('Python 3.12.1')).toBe('3.12.1');
+    expect(cleanReportedVersion('git version 2.45.0')).toBe('2.45.0');
+    expect(cleanReportedVersion('v1.2.3 (abc123)')).toBe('1.2.3');
+    expect(cleanReportedVersion('a1b2c3d')).toBe('a1b2c3d');
+    expect(cleanReportedVersion('nightly build')).toBe('nightly');
   });
   it('parses pre-releases and odd shapes', () => {
     expect(parseVersion('1.24.0-rc1')).toEqual({

@@ -137,7 +137,10 @@ maintenance; default up), `msg` or `message`, `latencyMs` and `version`, as quer
 JSON. A body starting with `{` is read as JSON whatever its content type, so `curl -d '{"status":"down"}'`
 works; if it is not valid JSON, it is refused with `400` rather than recorded as up. Any other body that
 is not a form counts as a plain heartbeat. URLs in the message are shown without user info, query string
-and fragment. The URL is the credential, so it works on private status pages too. Pushes are limited per
+and fragment. A `version` is cleaned like a probed one (`v1.24.3 (abc123)` becomes `1.24.3`), and from a
+whole `--version` line the first word that looks like a version is used (`myapp 1.24.3` becomes
+`1.24.3`); `latest`, `stable`, `unknown` and values starting with `-` or `.` are ignored and shown as the
+probe error. The URL is the credential, so it works on private status pages too. Pushes are limited per
 address (`rateLimit.push`, default 120 per minute).
 
 ## Incident templates

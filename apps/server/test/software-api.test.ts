@@ -305,6 +305,28 @@ describe('software inventory', () => {
     expect(history).toEqual([{ version: '1.22.0' }]);
   });
 
+  it('does not announce a stored version that only differs by how it was written', async () => {
+    const cookie = await h.login();
+    await h.request('/api/v1/admin/monitors/git/software/refresh', { method: 'POST', cookie });
+    // As stored by a push before versions were cleaned, and pushed again as it was.
+    for (const stored of ['v1.22.0', 'gitea version 1.22.0']) {
+      await h.runtime.db.kysely
+        .updateTable('monitor_software')
+        .set({ version: stored })
+        .where('monitor_id', '=', 'git')
+        .execute();
+      const before = h.sent.length;
+      await h.runtime.software.observeVersion('git', stored, 'check', null);
+      expect(h.sent.slice(before).map((s) => JSON.stringify(s.body))).not.toContainEqual(
+        expect.stringContaining('updated to'),
+      );
+      const d = (await (
+        await h.request('/api/v1/services/git/software', { cookie })
+      ).json()) as SoftwareDetail;
+      expect(d).toMatchObject({ version: '1.22.0', previousVersion: null });
+    }
+  });
+
   it('looks up the OSV package of the running major version, and configured packages as they are', async () => {
     const cookie = await h.login();
     const create = (id: string, software: unknown) =>
@@ -390,6 +412,13 @@ describe('version extraction in checks', () => {
     await h.runtime.software.probeNow(h.runtime.monitors.require('probed'));
     d = (await (await h.request('/api/v1/services/probed/software', { cookie })).json()) as SoftwareDetail;
     expect(d).toMatchObject({ version: '1.24.3', versionSource: 'probe', probeError: null });
+
+    expect(
+      (await create('fixed', { product: 'custom-app', version: { static: 'v2.0.1 (build 7)' } })).status,
+    ).toBe(201);
+    await h.runtime.software.probeNow(h.runtime.monitors.require('fixed'));
+    d = (await (await h.request('/api/v1/services/fixed/software', { cookie })).json()) as SoftwareDetail;
+    expect(d).toMatchObject({ version: '2.0.1', versionSource: 'static' });
 
     await h.runtime.software.probeNow(h.runtime.monitors.require('cat'));
     d = (await (await h.request('/api/v1/services/cat/software', { cookie })).json()) as SoftwareDetail;

@@ -26,7 +26,7 @@ import { NvdClient, cveAffects } from './sources/nvd.ts';
 import { OsvClient, fixedAfter, matchedRange } from './sources/osv.ts';
 import { type LatestRelease, type ReleaseSpec, ReleasesClient } from './sources/releases.ts';
 import { URGENCY_RANK, computeUrgency } from './urgency.ts';
-import { parseVersion, sameCycle } from './version.ts';
+import { cleanReportedVersion, isReportedVersion, parseVersion, sameCycle } from './version.ts';
 
 /** `1.24.3` → `1.24` (the first two numeric parts). */
 const cycleOf = (version: string): string => parseVersion(version).parts.slice(0, 2).join('.');
@@ -334,13 +334,19 @@ export class SoftwareService {
    */
   async observeVersion(
     monitorId: string,
-    version: string | null,
+    reported: string | null,
     source: VersionSource,
-    error: string | null,
+    problem: string | null,
     at = Date.now(),
   ): Promise<void> {
     const monitor = this.#monitors.get(monitorId);
     if (!monitor?.spec.software) return;
+    // Pushed, static and plugin versions arrive as written: cleaned like probed ones, but a name such as
+    // a commit hash is kept.
+    const cleaned = reported === null ? null : cleanReportedVersion(reported);
+    const version = cleaned !== null && isReportedVersion(cleaned) ? cleaned.slice(0, 100) : null;
+    const error =
+      cleaned !== null && version === null ? `"${cleaned.slice(0, 40)}" is not a version` : problem;
     const db = this.#db.kysely;
     const row = await db
       .selectFrom('monitor_software')
@@ -348,7 +354,8 @@ export class SoftwareService {
       .where('monitor_id', '=', monitorId)
       .executeTakeFirst();
     const previous = row?.version ?? null;
-    const changed = version !== null && previous !== null && previous !== version;
+    // Versions stored before they were cleaned (`v1.24.3`, `myapp 1.24.3`) do not count as a change.
+    const changed = version !== null && previous !== null && cleanReportedVersion(previous) !== version;
     const first = version !== null && previous === null;
     const update = {
       product: monitor.spec.software.product,

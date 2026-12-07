@@ -43,6 +43,11 @@ and whether an update is urgent:
 catalog's probe path relative to the monitor URL) read through `json` (dot path, `''` = whole body),
 `header` or `regex` (capture groups are joined with dots); the check response itself for `http`
 monitors with `json`/`header`/`regex` and no `url`; or the `"version"` field of a plugin's JSON line.
+Every version is cleaned (`v1.24.3 (abc123)` becomes `1.24.3`). A probed one must start with a number
+(or be MinIO's `RELEASE.<date>`). A static, pushed or plugin version is the first word that looks like
+one (`myapp 1.24.3` becomes `1.24.3`); without such a word it can be any name, a commit hash for
+example, except `latest`, `stable`, `unknown` or a value starting with `-` or `.`. A value that is not
+used is shown as the probe error.
 Catalog products (`GET /api/v1/admin/software/catalog`): Gitea, Forgejo, Nextcloud, Grafana,
 Prometheus, Immich, Vaultwarden, Home Assistant, Jellyfin, Traefik, Keycloak, MinIO, Portainer,
 Proxmox VE, Pi-hole, Paperless-ngx, Synapse, Mastodon, Gotify, Miniflux, authentik, Sonarr, Radarr,
