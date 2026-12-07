@@ -49,13 +49,18 @@ MCP server for you. One container, one YAML file.
 ## Quick start
 
 ```sh
+[ -f heartline-secret ] || (umask 077; openssl rand -hex 24 > heartline-secret)   # made once, readable only by you; keep it
 docker run -d --name heartline -p 3000:3000 \
   -e BASE_URL=http://localhost:3000 \
-  -e AUTH_SECRET="$(openssl rand -hex 24)" \
+  -e AUTH_SECRET="$(cat heartline-secret)" \
   -e ADMIN_PASSWORD=choose-a-long-password \
   -v heartline-data:/data \
   ghcr.io/bircni/heartline:latest
 ```
+
+To upgrade, remove the container and run the same `docker run` again with the same secret. A new
+secret signs everyone out and breaks the links in subscriber e-mails, see
+[changing `AUTH_SECRET`](docs/configuration.md#changing-auth_secret).
 
 Open http://localhost:3000. Without a config file heartline monitors itself; sign in at `/login` as
 `admin@example.com` (or `ADMIN_EMAIL`) with your `ADMIN_PASSWORD`, see

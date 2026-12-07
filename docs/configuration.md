@@ -385,6 +385,18 @@ otherwise send their own.
 `AUTH_SECRET` may also be given as `BETTER_AUTH_SECRET`; `site.baseUrl` in the config wins over `BASE_URL`.
 Proxy variables are read in either case; `NODE_USE_ENV_PROXY` is not needed. `ignoreTls` checks go through the proxy too, without verifying the target's certificate.
 
+### Changing `AUTH_SECRET`
+
+`AUTH_SECRET` signs sessions and the links in subscriber e-mails, and encrypts the key that signs MCP
+tokens. Keep the same value across restarts and upgrades. To change it, for example after a leak, set
+the new value on every replica and restart them, at once or one by one. Then:
+
+- everyone is signed out and signs in again;
+- links in subscriber e-mails already sent stop working; later e-mails carry new links;
+- the MCP signing key is replaced (the log says so), and MCP clients get new access tokens with their
+  refresh token;
+- API tokens and push URLs keep working.
+
 ### Serving under a sub-path
 
 Give the path in `BASE_URL`, for example `BASE_URL=https://example.com/status`. The UI, API, sign-in and
