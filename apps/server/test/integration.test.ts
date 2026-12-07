@@ -140,6 +140,58 @@ describe('status engine', () => {
     expect(d.uptime).toBeNull();
   });
 
+  it('alerts when a service is still down after maintenance, but not when it comes back fine', async () => {
+    const cookie = await h.login();
+    const t0 = Date.now() - 3_600_000;
+    const at = (minute: number) => t0 + minute * 60_000;
+    const heard: string[] = [];
+    h.runtime.engine.transitionListeners.push(async (e) => {
+      heard.push(`${e.service.id}: ${e.from} → ${e.to}`);
+    });
+    // Each step has its own ten-minute window from the given minute, finished by hand at a set time.
+    const window = async (from: number) =>
+      (
+        await h.request('/api/v1/admin/maintenance', {
+          method: 'POST',
+          cookie,
+          json: {
+            title: 'Upgrade',
+            startsAt: new Date(at(from)).toISOString(),
+            endsAt: new Date(at(from + 10)).toISOString(),
+            services: ['web'],
+            notify: false,
+          },
+        })
+      ).json();
+    const end = (id: string, minute: number) =>
+      h.runtime.maintenance.addUpdate(
+        id,
+        { status: 'completed', message: 'Done', notify: false },
+        null,
+        at(minute),
+      );
+
+    // The upgrade broke the site: down during the window and still down after it.
+    const broken = await window(0);
+    await record('web', 'down', at(1));
+    await record('web', 'down', at(2));
+    expect(h.sent).toHaveLength(0);
+    await end(broken.id, 5);
+    expect(await record('web', 'down', at(6))).toEqual({ from: 'maintenance', to: 'down' });
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.stringify(h.sent[0]?.body)).toContain('Website is down');
+    expect(heard).toEqual(['web: maintenance → down']);
+
+    // Back to normal after the window: nothing to say.
+    await record('web', 'up', at(7));
+    const fine = await window(10);
+    await record('web', 'down', at(11));
+    await end(fine.id, 15);
+    expect(await record('web', 'up', at(16))).toEqual({ from: 'maintenance', to: 'operational' });
+    expect(h.sent).toHaveLength(2);
+    expect(heard).toEqual(['web: maintenance → down', 'web: down → operational']);
+  });
+
   it('serves fine-grained latency for short ranges and daily points beyond raw retention', async () => {
     const t = Date.now();
     await record('web', 'down', t - 3 * 3_600_000, null);

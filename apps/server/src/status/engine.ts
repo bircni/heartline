@@ -258,15 +258,15 @@ export class StatusEngine {
     outcome: CheckOutcome,
     at: number,
   ): Promise<void> {
+    const bad = to === 'down' || to === 'degraded';
+    // Coming out of maintenance or a pause is news only when the service comes out broken.
     const quiet =
       to === 'maintenance' ||
-      from === 'maintenance' ||
       to === 'paused' ||
-      from === 'paused' ||
-      to === 'unknown';
+      to === 'unknown' ||
+      ((from === 'maintenance' || from === 'paused') && !bad);
     const firstCheck = from === 'unknown' && to === 'operational';
     const recovery = to === 'operational';
-    const bad = to === 'down' || to === 'degraded';
     const service = { id: monitor.id, name: monitor.name };
     const message = bad ? withUpstream(outcome.message, await this.#upstreamOf(monitor)) : outcome.message;
 
