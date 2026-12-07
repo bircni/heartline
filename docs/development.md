@@ -44,5 +44,6 @@ commit. Then it sets the version in every `package.json`, writes `CHANGELOG.md`,
 
 The tag runs CI: a job checks that it matches the version in `package.json`, the multi-arch image is
 pushed to `ghcr.io/bircni/heartline` as `X.Y.Z`, `X.Y` and `latest`, and a GitHub release is created
-with that version's changelog section. Prereleases never become `latest`. A failed run can simply be
-re-run; the release job updates the release it already created.
+with that version's changelog section and a link to [upgrading.md](upgrading.md). Prereleases never
+become `latest`. A failed run can simply be re-run; the release job updates the release it already
+created.

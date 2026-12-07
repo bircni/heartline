@@ -65,3 +65,13 @@ export function releaseNotes(changelog: string, tag: string): string {
     .trim();
   return body || 'Maintenance release.';
 }
+
+/** The GitHub release body of `tag`: its CHANGELOG.md section and the upgrade notes of `repo` (`owner/name`). */
+export function releaseBody(changelog: string, tag: string, repo: string): string {
+  const upgrading = `https://github.com/${repo}/blob/${tag}/docs/upgrading.md`;
+  return `${releaseNotes(changelog, tag)}
+
+### Upgrading
+
+Read [upgrading.md](${upgrading}) and take a backup before you upgrade: migrations only go forward.`;
+}

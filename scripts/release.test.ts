@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isNewer, nextVersion, releaseNotes, setPackageVersion } from './release-lib.ts';
+import { isNewer, nextVersion, releaseBody, releaseNotes, setPackageVersion } from './release-lib.ts';
 
 describe('nextVersion', () => {
   it('bumps patch, minor and major', () => {
@@ -59,5 +59,11 @@ describe('releaseNotes', () => {
 
   it('fails when the tag has no section', () => {
     expect(() => releaseNotes(changelog, 'v9.9.9')).toThrow(/no section for 9.9.9/);
+  });
+
+  it('points the release body at the upgrade notes of the tag', () => {
+    const body = releaseBody(changelog, 'v0.2.0', 'bircni/heartline');
+    expect(body).toMatch(/^### Features\n\n- \*\*web:\*\* One sidebar\n\n### Upgrading\n/);
+    expect(body).toContain('(https://github.com/bircni/heartline/blob/v0.2.0/docs/upgrading.md)');
   });
 });
