@@ -11,14 +11,23 @@ const SCOPE_TEXT: Record<string, string> = {
   email: 'See your e-mail address',
   offline_access: 'Stay connected without asking again',
   'status:read': 'Read services, uptime and incidents',
-  'status:write': 'Post incidents, schedule maintenance and run checks',
-  'status:admin': 'Manage monitors and test plugins',
+  'status:write':
+    'Post incidents and postmortems, schedule maintenance, edit templates, run and pause checks',
+  'status:admin':
+    'Manage monitors, groups and subscribers, delete incidents, see subscriber e-mail addresses and the audit log, test plugins and notifiers',
+};
+
+// A status scope includes the ones below it, so a client asking only for status:admin can also write.
+const IMPLIED: Record<string, string[]> = {
+  'status:write': ['status:read'],
+  'status:admin': ['status:read', 'status:write'],
 };
 
 export function ConsentPage() {
   const params = new URLSearchParams(window.location.search);
   const clientId = params.get('client_id') ?? '';
-  const scopes = (params.get('scope') ?? '').split(' ').filter(Boolean);
+  const requested = (params.get('scope') ?? '').split(' ').filter(Boolean);
+  const scopes = [...new Set(requested.flatMap((s) => [...(IMPLIED[s] ?? []), s]))];
   const me = useMe();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
