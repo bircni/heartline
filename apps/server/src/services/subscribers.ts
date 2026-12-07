@@ -10,12 +10,12 @@ import type {
   subscriberPrefsSchema,
 } from '@heartline/shared';
 import { SUBSCRIBER_EVENTS, markdownToText } from '@heartline/shared';
-import { sql } from 'kysely';
+import { type Expression, type ExpressionBuilder, type SqlBool, type Transaction, sql } from 'kysely';
 import { createTransport } from 'nodemailer';
 import type { z } from 'zod';
 import type { NotifierConfig } from '../config/schema.ts';
 import type { Db } from '../db/index.ts';
-import type { SubscriberTable } from '../db/schema.ts';
+import type { Database, SubscriberTable } from '../db/schema.ts';
 import { type Mail, confirmMail, eventMail, manageMail } from '../notify/subscriber-mail.ts';
 import { newId } from '../util/ids.ts';
 import { log } from '../util/log.ts';
@@ -56,13 +56,16 @@ const BACKOFF = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3_600_000];
 const MAX_ATTEMPTS = 5;
 /** A confirmation or manage link is not sent again to the same address within this time. */
 const RESEND_MS = 5 * 60_000;
+/** Unconfirmed sign-ups are kept this long after their confirmation link expired. */
+const PENDING_GRACE_MS = 7 * 86_400_000;
 
-/** `ann@example.com` → `a***@example.com`: what the audit log keeps of a removed subscriber. */
+/** `ann@example.com` → `a***@example.com`: what the audit log keeps of a deleted subscriber. */
 const maskEmail = (email: string) => {
   const at = email.lastIndexOf('@');
   // A one-letter name is not shown at all; its first letter would be all of it.
   return `${at > 1 ? email[0] : ''}***${email.slice(at)}`;
 };
+type SubscriberFilter = (eb: ExpressionBuilder<Database, 'subscribers'>) => Expression<SqlBool>;
 const b64 = (s: string) => Buffer.from(s).toString('base64url');
 const unb64 = (s: string) => Buffer.from(s, 'base64url').toString();
 
@@ -201,7 +204,7 @@ export class SubscriberService {
       events: JSON.stringify(events),
       all_components: components ? 0 : 1,
     };
-    const id = await db.transaction().execute(async (trx) => {
+    await db.transaction().execute(async (trx) => {
       // One upsert, so sign-ups for the same address at the same time all succeed.
       const row = await trx
         .insertInto('subscribers')
@@ -229,9 +232,9 @@ export class SubscriberService {
           .values({ subscriber_id: row.id, incident_id: followed.id })
           .onConflict((oc) => oc.columns(['subscriber_id', 'incident_id']).doNothing())
           .execute();
-      return row.id;
+      // In the same transaction, so housekeeping cannot delete the sign-up before its link is queued.
+      await this.#queue('confirm', row.id, now, trx);
     });
-    await this.#queue('confirm', id, now);
   }
 
   /** Confirms a sign-up; returns the manage token, so the confirm page can lead on to the settings. */
@@ -369,35 +372,39 @@ export class SubscriberService {
   }
 
   /** Queues a confirmation or manage link, unless this address got a mail within RESEND_MS. */
-  async #queue(kind: 'confirm' | 'manage', subscriberId: string, now: number): Promise<void> {
-    await this.#db.kysely.transaction().execute(async (trx) => {
-      // Mark the address first, so requests at the same time queue one mail between them.
-      const marked = await trx
-        .updateTable('subscribers')
-        .set({ last_sent_at: now })
-        .where('id', '=', subscriberId)
-        .where((eb) => eb.or([eb('last_sent_at', 'is', null), eb('last_sent_at', '<', now - RESEND_MS)]))
-        .executeTakeFirst();
-      if (!Number(marked.numUpdatedRows)) return;
-      const id = newId();
-      await trx
-        .insertInto('subscriber_deliveries')
-        .values({
-          id,
-          kind,
-          event_id: null,
-          subscriber_id: subscriberId,
-          dedupe: id,
-          status: 'pending',
-          attempts: 0,
-          next_attempt_at: now,
-          locked_until: null,
-          sent_at: null,
-          error: null,
-          created_at: now,
-        })
-        .execute();
-    });
+  async #queue(
+    kind: 'confirm' | 'manage',
+    subscriberId: string,
+    now: number,
+    trx?: Transaction<Database>,
+  ): Promise<void> {
+    if (!trx) return this.#db.kysely.transaction().execute((t) => this.#queue(kind, subscriberId, now, t));
+    // Mark the address first, so requests at the same time queue one mail between them.
+    const marked = await trx
+      .updateTable('subscribers')
+      .set({ last_sent_at: now })
+      .where('id', '=', subscriberId)
+      .where((eb) => eb.or([eb('last_sent_at', 'is', null), eb('last_sent_at', '<', now - RESEND_MS)]))
+      .executeTakeFirst();
+    if (!Number(marked.numUpdatedRows)) return;
+    const id = newId();
+    await trx
+      .insertInto('subscriber_deliveries')
+      .values({
+        id,
+        kind,
+        event_id: null,
+        subscriber_id: subscriberId,
+        dedupe: id,
+        status: 'pending',
+        attempts: 0,
+        next_attempt_at: now,
+        locked_until: null,
+        sent_at: null,
+        error: null,
+        created_at: now,
+      })
+      .execute();
   }
 
   // Admin -----------------------------------------------------------------------------------------------
@@ -427,29 +434,34 @@ export class SubscriberService {
 
   /** Deletes a subscriber and everything queued for them; returns the address, masked, for the audit log. */
   async remove(id: string): Promise<string> {
-    const s = await this.#db.kysely
-      .selectFrom('subscribers')
-      .select('email')
-      .where('id', '=', id)
-      .executeTakeFirst();
+    const [s] = await this.#forget((eb) => eb('id', '=', id));
     if (!s) throw new NotFoundError('subscriber not found');
-    const masked = maskEmail(s.email);
-    await this.#db.kysely.transaction().execute(async (trx) => {
+    return maskEmail(s.email);
+  }
+
+  /** Deletes the subscribers that match and everything queued for them; returns the deleted ones. */
+  async #forget(which: SubscriberFilter): Promise<Pick<SubscriberTable, 'id' | 'email'>[]> {
+    return this.#db.kysely.transaction().execute(async (trx) => {
+      const gone = await trx.deleteFrom('subscribers').where(which).returning(['id', 'email']).execute();
+      if (!gone.length) return gone;
+      const ids = gone.map((s) => s.id);
       for (const table of ['subscriber_components', 'subscriber_incidents', 'subscriber_deliveries'] as const)
-        await trx.deleteFrom(table).where('subscriber_id', '=', id).execute();
-      await trx.deleteFrom('subscribers').where('id', '=', id).execute();
-      // Their confirmation and unsubscribe stay in the audit log, without the address.
-      await trx
-        .updateTable('audit_log')
-        .set({
-          actor_name: sql<string>`replace(actor_name, ${s.email}, ${masked})`,
-          summary: sql<string>`replace(summary, ${s.email}, ${masked})`,
-        })
-        .where('entity_type', '=', 'subscriber')
-        .where('entity_id', '=', id)
-        .execute();
+        await trx.deleteFrom(table).where('subscriber_id', 'in', ids).execute();
+      // Their confirmations and unsubscribes stay in the audit log, without the address.
+      for (const s of gone) {
+        const masked = maskEmail(s.email);
+        await trx
+          .updateTable('audit_log')
+          .set({
+            actor_name: sql<string>`replace(actor_name, ${s.email}, ${masked})`,
+            summary: sql<string>`replace(summary, ${s.email}, ${masked})`,
+          })
+          .where('entity_type', '=', 'subscriber')
+          .where('entity_id', '=', s.id)
+          .execute();
+      }
+      return gone;
     });
-    return masked;
   }
 
   // Events ----------------------------------------------------------------------------------------------
@@ -774,7 +786,8 @@ export class SubscriberService {
   }
 
   /**
-   * Drops sent and failed deliveries and expanded events older than `days`, and masks the addresses an
+   * Drops sent and failed deliveries and expanded events older than `days`, sign-ups still not confirmed
+   * a week after their link expired, and addresses unsubscribed for `days`. Masks the addresses an
    * earlier version left in the audit log.
    */
   async prune(days = 30, now = Date.now()): Promise<void> {
@@ -785,6 +798,32 @@ export class SubscriberService {
       .where('created_at', '<', before)
       .execute();
     await this.#db.kysely.deleteFrom('subscriber_events').where('expanded_at', '<', before).execute();
+    const stale: SubscriberFilter = (eb) =>
+      eb.or([
+        eb.and([
+          eb('status', '=', 'pending'),
+          // The confirmation link is made when the mail is sent; last_sent_at is when that was.
+          eb(
+            eb.fn.coalesce('last_sent_at', 'created_at'),
+            '<',
+            now - this.settings.confirmTtlMs - PENDING_GRACE_MS,
+          ),
+        ]),
+        eb.and([eb('status', '=', 'unsubscribed'), eb('unsubscribed_at', '<', before)]),
+      ]);
+    const found = await this.#db.kysely
+      .selectFrom('subscribers')
+      .select('id')
+      .where(stale)
+      // A flood of sign-ups is worked off over several runs.
+      .limit(500)
+      .execute();
+    if (found.length) {
+      // Checked again as they are deleted: whoever signed up again meanwhile stays.
+      const ids = found.map((s) => s.id);
+      const gone = await this.#forget((eb) => eb.and([eb('id', 'in', ids), stale(eb)]));
+      if (gone.length) log.info('deleted unconfirmed and unsubscribed subscribers', { rows: gone.length });
+    }
     const masked = await this.#maskRemoved();
     if (masked) log.info('masked removed subscribers in the audit log', { rows: masked });
   }

@@ -461,6 +461,63 @@ describe('subscribers', () => {
     expect((await audit.list()).map((e) => [e.actor.name, e.summary])).toEqual(expected);
   });
 
+  it('are forgotten when never confirmed or unsubscribed for a while', async () => {
+    h = await harness(yaml());
+    const s = h.runtime.subscribers;
+    const t = Date.now();
+    await h.request('/api/v1/subscribers', {
+      method: 'POST',
+      json: { email: 'maybe@example.com', components: ['api'] },
+    });
+    await h.request('/api/v1/subscribers', { method: 'POST', json: { email: 'again@example.com' } });
+    await subscribe('stays@example.com');
+    const manageToken = await subscribe('left@example.com');
+    await h.request('/api/v1/subscribers/me', {
+      method: 'DELETE',
+      headers: { 'x-subscriber-token': manageToken },
+    });
+    const emails = async () => (await s.list()).map((x) => x.email).toSorted();
+    // The confirmation link works for an hour (confirmTtl), then they get a week more.
+    await s.prune(30, t + 7 * 86_400_000);
+    expect(await emails()).toEqual([
+      'again@example.com',
+      'left@example.com',
+      'maybe@example.com',
+      'stays@example.com',
+    ]);
+    // Signing up again sends a new link, which gets its own hour and week.
+    await s.subscribe({ email: 'again@example.com', components: 'all' }, t + 7 * 86_400_000);
+    const info = vi.spyOn(log, 'info');
+    await s.prune(30, t + 8 * 86_400_000);
+    expect(info).toHaveBeenCalledWith('deleted unconfirmed and unsubscribed subscribers', { rows: 1 });
+    info.mockRestore();
+    expect(await emails()).toEqual(['again@example.com', 'left@example.com', 'stays@example.com']);
+    expect(await h.runtime.db.kysely.selectFrom('subscriber_components').selectAll().execute()).toEqual([]);
+    // Unsubscribed addresses go after `days`, and the audit log keeps only a masked one.
+    await s.prune(30, t + 31 * 86_400_000);
+    expect(await emails()).toEqual(['stays@example.com']);
+    const audit = await h.runtime.audit.list();
+    expect(audit.map((e) => e.summary)).toContain('l***@example.com unsubscribed');
+    expect(JSON.stringify(audit)).not.toContain('left@example.com');
+  });
+
+  it('who sign up again while housekeeping forgets them get their link', async () => {
+    h = await harness(yaml());
+    const s = h.runtime.subscribers;
+    const signUp = (now: number) => s.subscribe({ email: 'again@example.com', components: 'all' }, now);
+    let now = Date.now();
+    await signUp(now);
+    // Each round the sign-up starts a few steps later, so it lands at another point of housekeeping.
+    for (let steps = 0; steps < 30; steps++) {
+      now += 8 * 86_400_000;
+      let wait = Promise.resolve();
+      for (let i = 0; i < steps; i++) wait = wait.then(() => undefined);
+      await Promise.all([s.prune(30, now), wait.then(() => signUp(now))]);
+      // Kept or signed up anew, with a confirmation link queued now.
+      expect(await s.list()).toMatchObject([{ email: 'again@example.com', lastSentAt: now }]);
+    }
+  });
+
   it('turn e-mail off without a mail server', async () => {
     h = await harness(yaml().replace(/notifiers:\n.*\n/, ''));
     expect((await (await h.request('/api/v1/site')).json()).subscribe.email).toBe(false);

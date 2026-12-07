@@ -79,6 +79,10 @@ async function exercise(db: Db) {
     expect((await h.runtime.audit.list({ entityId: 'old' }))[0]?.summary).toBe(
       'o***@example.com unsubscribed',
     );
+    // Housekeeping forgets sign-ups that were never confirmed.
+    expect((await signUp('later@example.com')).status).toBe(202);
+    await subs.prune(30, t + 30 * 86_400_000);
+    expect(await subs.list()).toEqual([]);
     expect((await h.request('/api/v1/admin/audit', { cookie })).status).toBe(200);
     // A monitor that leaves status.yaml is kept until the purge.
     const withoutApi = parseConfig(BASE_CONFIG.replace(/ {6}- \{ id: api.*\n/, ''), {});
