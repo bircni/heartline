@@ -32,7 +32,12 @@ import {
 import { ms, relative } from '../../lib/format.ts';
 import { can } from '../../lib/roles.ts';
 
-type Draft = { group: string; spec: Record<string, unknown> };
+type Draft = {
+  group: string;
+  /** The monitor's group when the draft was loaded; the list may show a newer name while the draft is open. */
+  loaded?: { group: string; groupId: string };
+  spec: Record<string, unknown>;
+};
 
 const num = (v: string) => (v === '' ? undefined : Number(v));
 
@@ -615,7 +620,7 @@ function ProviderFields({
   );
 }
 
-function toDraft(m: AdminMonitor): Draft {
+export function toDraft(m: AdminMonitor): Draft {
   const spec: Record<string, unknown> = {
     ...m.spec,
     interval: formatDuration(m.spec.interval),
@@ -633,7 +638,20 @@ function toDraft(m: AdminMonitor): Draft {
     if (ignoreTls) version.ignoreTls = true;
     spec.software = { ...m.spec.software, version };
   }
-  return { group: m.group, spec };
+  return { group: m.group, loaded: { group: m.group, groupId: m.groupId }, spec };
+}
+
+/**
+ * The group a saved monitor goes to: the one the draft was loaded with, by id, while the name is unchanged (the
+ * group may have been renamed since), else the group with exactly that name; a new name creates a group.
+ */
+export function groupInput(
+  d: Pick<Draft, 'group' | 'loaded'>,
+  groups: { id: string; name: string }[],
+): { groupId: string } | { group: string } {
+  if (d.loaded && d.group === d.loaded.group) return { groupId: d.loaded.groupId };
+  const match = groups.find((g) => g.name === d.group) ?? groups.find((g) => g.name === d.group.trim());
+  return match ? { groupId: match.id } : { group: d.group };
 }
 
 /** Removes empty optional strings (recursively) so the server applies its defaults. */
@@ -1042,6 +1060,7 @@ function MonitorPanel({
   isEditor: boolean;
 }) {
   const qc = useQueryClient();
+  const groups = useGroups();
   const isNew = monitor === null;
   const [draft, setDraft] = useState<Draft>(() => (monitor ? toDraft(monitor) : emptyDraft()));
   const [message, setMessage] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
@@ -1056,13 +1075,12 @@ function MonitorPanel({
   const path = monitor ? `/api/v1/admin/monitors/${encodeURIComponent(monitor.id)}` : '';
 
   const save = useMutation({
-    mutationFn: (d: Draft) =>
-      isNew
-        ? api<AdminMonitor>('/api/v1/admin/monitors', {
-            method: 'POST',
-            json: { group: d.group, spec: clean(d.spec) },
-          })
-        : api<AdminMonitor>(path, { method: 'PUT', json: { group: d.group, spec: clean(d.spec) } }),
+    mutationFn: (d: Draft) => {
+      const json = { ...groupInput(d, groups.data ?? []), spec: clean(d.spec) };
+      return isNew
+        ? api<AdminMonitor>('/api/v1/admin/monitors', { method: 'POST', json })
+        : api<AdminMonitor>(path, { method: 'PUT', json });
+    },
     onSuccess: async (m) => {
       await refresh();
       setMessage(null);

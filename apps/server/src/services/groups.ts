@@ -51,10 +51,15 @@ export class GroupService {
     return g;
   }
 
-  /** A group by id or (case-insensitive) name. */
+  /** A group by id, exact name or (case-insensitive) name; names that differ in case can be different groups. */
   find(idOrName: string): GroupDto | undefined {
-    const lower = idOrName.trim().toLowerCase();
-    return this.get(idOrName) ?? this.#groups.find((g) => g.name.toLowerCase() === lower);
+    const name = idOrName.trim();
+    const lower = name.toLowerCase();
+    return (
+      this.get(idOrName) ??
+      this.#groups.find((g) => g.name === name) ??
+      this.#groups.find((g) => g.name.toLowerCase() === lower)
+    );
   }
 
   async reload(): Promise<void> {

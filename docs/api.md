@@ -65,8 +65,8 @@ Admin (`/api/v1/admin/…`):
 | `GET subscribers`, `DELETE subscribers/:id`                                                                                        | admin |
 | `GET audit?limit&before&entityType&entityId&actor` (newest first; page with `before` = the last `at`)                              | admin |
 
-Monitor bodies are `{ groupId, spec }` or `{ group, spec }`, where `group` is a group id or name and a new
-name creates the group.
+Monitor bodies are `{ groupId, spec }` or `{ group, spec }`, where `group` is a group id or name (the exact
+name first, then one in another letter case) and a new name creates the group.
 
 Validation errors answer `400` with `{ error, issues: [{ path, message }] }`, one issue per field. Anonymous
 reads and sign-in attempts are rate limited and answer `429` with `Retry-After` (see `rateLimit` in the

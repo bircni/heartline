@@ -178,6 +178,38 @@ describe('groups', () => {
     expect(h.runtime.monitors.require('dns').group).toBe('Edge');
   });
 
+  it('keep their monitors when renamed, and match an exact name before one in another case', async () => {
+    h = await harness(TWO);
+    const cookie = await h.login();
+    const req = (path: string, method: string, json?: unknown) =>
+      h!.request(`/api/v1/admin${path}`, { method, cookie, json });
+    const spec = { id: 'db1', name: 'DB 1', type: 'tcp', host: '127.0.0.1', port: 1 };
+    await req('/groups', 'POST', { name: 'Databases' });
+    await req('/monitors', 'POST', { groupId: 'databases', spec });
+    await req('/groups/databases', 'PUT', { name: 'Data stores' });
+    const m: AdminMonitor = await (await req('/monitors/db1', 'GET')).json();
+    expect(m).toMatchObject({ group: 'Data stores', groupId: 'databases' });
+    const o: Overview = await (await h.request('/api/v1/overview?days=1')).json();
+    expect(o.groups.at(-1)?.services.map((s) => [s.id, s.group])).toEqual([['db1', 'Data stores']]);
+
+    // Names that differ only in case are different groups (as in v1.0); the exact name is the one meant.
+    await req('/groups', 'POST', { name: 'data stores' });
+    const moved: AdminMonitor = await (
+      await req('/monitors/db1', 'PUT', { group: 'data stores', spec })
+    ).json();
+    expect(moved.groupId).toBe('data-stores');
+    const back: AdminMonitor = await (
+      await req('/monitors/db1', 'PUT', { group: 'Data stores', spec })
+    ).json();
+    expect(back.groupId).toBe('databases');
+    expect(h.runtime.groups.list().map((g) => g.id)).toEqual([
+      'core-services',
+      'edge',
+      'databases',
+      'data-stores',
+    ]);
+  });
+
   it('are managed through the admin API', async () => {
     h = await harness(TWO);
     const cookie = await h.login();

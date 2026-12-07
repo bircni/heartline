@@ -248,6 +248,8 @@ export function adminRoutes(app: AppContext) {
   r.put('/groups/:id', admin, async (c) => {
     const { id: _ignored, ...input } = await body(c, groupInputSchema);
     const g = await app.groups.update(c.req.param('id'), input);
+    // Monitors carry their group's name.
+    await app.monitors.reload();
     await audit(c, {
       action: 'group.update',
       entityType: 'group',

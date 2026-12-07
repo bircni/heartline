@@ -34,6 +34,8 @@ function Editor({ existing, onDone }: { existing: GroupDto | null; onDone: (g: G
     },
     onSuccess: async (g) => {
       await qc.invalidateQueries({ queryKey: ['admin', 'groups'] });
+      // Monitors show their group's name.
+      await qc.invalidateQueries({ queryKey: ['admin', 'monitors'] });
       await qc.invalidateQueries({ queryKey: ['overview'] });
       toast(existing ? `Saved ${g.name}` : `Created ${g.name}`);
       if (!existing) {

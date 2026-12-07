@@ -505,6 +505,8 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
         const existing = input.id ? app.groups.get(input.id) : undefined;
         const { id: _id, ...fields } = input;
         const g = existing ? await app.groups.update(existing.id, fields) : await app.groups.create(input);
+        // Monitors carry their group's name.
+        if (existing) await app.monitors.reload();
         await audit({
           action: existing ? 'group.update' : 'group.create',
           entityType: 'group',
