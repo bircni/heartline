@@ -1,6 +1,6 @@
 import type { AuditEntryDto } from '@heartline/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RateLimiter } from '../src/api/rate-limit.ts';
+import { RateLimiter, rateKey } from '../src/api/rate-limit.ts';
 import { openDb } from '../src/db/index.ts';
 import { migrate } from '../src/db/migrations.ts';
 import { redact } from '../src/services/audit.ts';
@@ -221,6 +221,20 @@ describe('rate limiting', () => {
     await attempt(`${'x'.repeat(2000)}, 10.0.0.1`, { 'x-real-ip': '192.0.2.8' });
     const keys = await h.runtime.db.kysely.selectFrom('rate_limits').select('key').orderBy('key').execute();
     expect(keys.map((k) => k.key)).toEqual(['auth:198.51.100.7', 'auth:unknown']);
+  });
+
+  it('limits IPv6 clients per /64 network, and IPv4 ones on a dual-stack socket as IPv4', async () => {
+    h = await harness(limited('auth: { max: 2, window: 1m }\n  trustProxy: true'));
+    expect((await attempt('2001:db8:1:2::1')).status).toBe(401);
+    expect((await attempt('2001:db8:1:2:ffff::9')).status).toBe(401);
+    expect((await attempt('2001:0db8:0001:0002:0000:0000:0000:0042')).status).toBe(429);
+    expect((await attempt('2001:db8:1:3::1')).status).toBe(401);
+    expect((await attempt('::ffff:192.0.2.1')).status).toBe(401);
+    expect((await attempt('192.0.2.1')).status).toBe(401);
+    expect((await attempt('192.0.2.1')).status).toBe(429);
+    expect(rateKey('::1')).toBe('0:0:0:0::/64');
+    expect(rateKey('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+    expect(rateKey('64:ff9b:1:2:3:4:192.0.2.1')).toBe('64:ff9b:1:2::/64');
   });
 
   it('can be switched off', async () => {

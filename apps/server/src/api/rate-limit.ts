@@ -13,12 +13,37 @@ export interface Bucket {
   window: number;
 }
 
+/** IPv4 clients of a dual-stack socket or proxy show up as `::ffff:a.b.c.d`. */
+const unmapped = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? ip.slice(7) : ip);
+
 /** An address from a header; some proxies add the port, as `a.b.c.d:port` or `[v6]:port`. */
 const address = (value: string | undefined): string | null => {
   const entry = value?.trim() ?? '';
   const ip = /^\[(.+)\](?::\d+)?$/.exec(entry)?.[1] ?? /^([\d.]+):\d+$/.exec(entry)?.[1] ?? entry;
-  return isIP(ip) ? ip : null;
+  return isIP(ip) ? unmapped(ip) : null;
 };
+
+/**
+ * What a client is limited by: its IPv4 address, or its IPv6 /64 network, since a host usually has a whole /64
+ * to pick addresses from. Like NAT on IPv4, that can put several devices of one network in one bucket.
+ */
+export function rateKey(ip: string): string {
+  if (isIP(ip) !== 6) return ip;
+  const [head, tail] = ip.split('%')[0]!.split('::');
+  // An IPv4 address at the end stands for the last two groups.
+  const groups = (part = '') =>
+    (part ? part.split(':') : []).flatMap((g) => (g.includes('.') ? ['0', '0'] : [g]));
+  const left = groups(head);
+  const right = groups(tail);
+  const all =
+    tail === undefined
+      ? left
+      : [...left, ...Array.from({ length: 8 - left.length - right.length }, () => '0'), ...right];
+  return `${all
+    .slice(0, 4)
+    .map((g) => Number.parseInt(g, 16).toString(16))
+    .join(':')}::/64`;
+}
 
 /**
  * The client's IP. Behind reverse proxies every request comes from the nearest one, and each L7 proxy appends
@@ -36,7 +61,8 @@ export function clientIp(c: Context, trustProxy: boolean | number): string {
     if (ip) return ip;
   }
   try {
-    return getConnInfo(c).remote.address ?? 'unknown';
+    const remote = getConnInfo(c).remote.address;
+    return remote ? unmapped(remote) : 'unknown';
   } catch {
     // In-process requests (tests) have no socket.
     return 'unknown';
@@ -137,7 +163,7 @@ export function rateLimit(
     const cfg = app.config().rateLimit;
     if (!cfg.enabled || opts.skip?.(c)) return next();
     const bucket = opts.bucket?.() ?? (name === 'auth' ? cfg.auth : cfg.public);
-    const key = `${name}:${clientIp(c, cfg.trustProxy)}`;
+    const key = `${name}:${rateKey(clientIp(c, cfg.trustProxy))}`;
     let wait: number | null = null;
     try {
       wait = await app.rateLimiter.take(

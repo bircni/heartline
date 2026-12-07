@@ -362,7 +362,8 @@ rateLimit:
 ```
 
 A `window` is at least `1s`. Signed-in users and API tokens are not limited on reads. Over the limit,
-the API answers `429` with `Retry-After`.
+the API answers `429` with `Retry-After`. Limits count per IPv4 address and per IPv6 /64 network, since an
+IPv6 host can usually pick any address in its /64.
 
 Behind a reverse proxy or ingress every visitor would share the proxy's address, so set `trustProxy`.
 Each proxy adds the address it sees at the end of `X-Forwarded-For`, and heartline reads it from the right:
