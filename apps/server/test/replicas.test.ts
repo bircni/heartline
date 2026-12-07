@@ -186,6 +186,50 @@ describe('replicas on one database', () => {
     const refresh = await callTool(b, token, 'refresh_software', { id: 'mcp-5' });
     expect(refresh.content[0]?.text).toBe('service "mcp-5" has no software block');
   });
+
+  it('apply maintenance edits to the stored window, not to a stale copy', async () => {
+    const { a, b } = await replicas();
+    const cookie = await a.login();
+    const admin = (h: Harness, path: string, method: string, json?: unknown) =>
+      h.request(`/api/v1/admin/maintenance${path}`, { method, cookie, json });
+    const now = Date.now();
+    const window = (title: string) => ({
+      title,
+      startsAt: new Date(now + 3_600_000).toISOString(),
+      endsAt: new Date(now + 7_200_000).toISOString(),
+      notify: false,
+    });
+    const w = await (await admin(a, '', 'POST', window('Upgrade'))).json();
+    await b.runtime.maintenance.reload();
+
+    // b still holds the old title when it changes the description.
+    expect((await admin(a, `/${w.id}`, 'PUT', { title: 'Database upgrade' })).status).toBe(200);
+    const edited = await (await admin(b, `/${w.id}`, 'PUT', { description: 'Writes pause.' })).json();
+    expect(edited).toMatchObject({ title: 'Database upgrade', description: 'Writes pause.' });
+    // Also when a's edit lands after b has read the window, but before b writes.
+    const reload = b.runtime.maintenance.reload.bind(b.runtime.maintenance);
+    vi.spyOn(b.runtime.maintenance, 'reload').mockImplementationOnce(async (at) => {
+      await reload(at);
+      expect((await admin(a, `/${w.id}`, 'PUT', { title: 'Database upgrade, part 1' })).status).toBe(200);
+    });
+    const raced = await (await admin(b, `/${w.id}`, 'PUT', { description: 'Reads pause too.' })).json();
+    expect(raced).toMatchObject({ title: 'Database upgrade, part 1', description: 'Reads pause too.' });
+    const moved = await (await admin(b, `/${w.id}`, 'PUT', { services: ['web'] })).json();
+    expect(moved).toMatchObject({
+      title: 'Database upgrade, part 1',
+      services: [{ id: 'web', name: 'Website' }],
+    });
+    // A window completed through a is completed for b as well.
+    const done = { status: 'completed', message: 'Done.', notify: false };
+    expect((await admin(a, `/${w.id}/updates`, 'POST', done)).status).toBe(200);
+    const again = { status: 'in_progress', message: 'Again.', notify: false };
+    expect((await admin(b, `/${w.id}/updates`, 'POST', again)).status).toBe(409);
+    // b can delete a window it has not loaded yet.
+    const fresh = await (await admin(a, '', 'POST', window('Patch day'))).json();
+    expect((await admin(b, `/${fresh.id}`, 'DELETE')).status).toBe(204);
+    const [entry] = await (await a.request('/api/v1/admin/audit', { cookie })).json();
+    expect(entry.summary).toBe('Deleted maintenance “Patch day”');
+  });
 });
 
 /** A database whose queries answer only when the test says so, in any order. */

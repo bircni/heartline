@@ -286,6 +286,8 @@ export class MaintenanceService {
     patch: z.output<typeof maintenanceUpdateSchema>,
     now = Date.now(),
   ): Promise<Maintenance> {
+    // Another replica may have changed the window since the last refresh; build on the stored one.
+    await this.reload(now);
     const w = this.#windows.find((x) => x.id === id);
     if (!w) throw new NotFoundError(`maintenance "${id}" not found`);
     const startsAt = patch.startsAt?.getTime() ?? w.startsAt;
@@ -295,22 +297,21 @@ export class MaintenanceService {
     if (recurrence) parseRecurrence(startsAt, recurrence);
     // Services already in the window stay, also when their monitor has left status.yaml.
     for (const s of patch.services ?? []) if (!w.services.includes(s)) this.#monitors.require(s);
+    // Only what the patch changes, so a field edited through another replica meanwhile stays as it is.
+    const changes = {
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.startsAt ? { starts_at: startsAt } : {}),
+      ...(patch.endsAt ? { ends_at: endsAt } : {}),
+      ...(patch.recurrence !== undefined ? { recurrence } : {}),
+      // Moving a completed one-off window into the future schedules it again.
+      ...(!recurrence && w.status === 'completed' && endsAt > now
+        ? { status: 'scheduled', started_at: null, completed_at: null }
+        : {}),
+    };
     await this.#db.kysely.transaction().execute(async (trx) => {
-      await trx
-        .updateTable('maintenances')
-        .set({
-          title: patch.title ?? w.title,
-          description: patch.description === undefined ? w.description : patch.description,
-          starts_at: startsAt,
-          ends_at: endsAt,
-          recurrence,
-          // Moving a completed one-off window into the future schedules it again.
-          ...(!recurrence && w.status === 'completed' && endsAt > now
-            ? { status: 'scheduled', started_at: null, completed_at: null }
-            : {}),
-        })
-        .where('id', '=', id)
-        .execute();
+      if (Object.keys(changes).length)
+        await trx.updateTable('maintenances').set(changes).where('id', '=', id).execute();
       if (patch.services) {
         await trx.deleteFrom('maintenance_services').where('maintenance_id', '=', id).execute();
         for (const s of new Set(patch.services))
@@ -331,6 +332,7 @@ export class MaintenanceService {
     author: string | null,
     now = Date.now(),
   ): Promise<Maintenance> {
+    await this.reload(now);
     const w = this.#windows.find((x) => x.id === id);
     if (!w) throw new NotFoundError(`maintenance "${id}" not found`);
     if (w.recurrence) throw new ConflictError('recurring windows start and complete automatically');
@@ -389,8 +391,10 @@ export class MaintenanceService {
     return m;
   }
 
-  async remove(id: string, now = Date.now()): Promise<void> {
-    this.get(id, now);
+  /** Deletes a window and returns it as it was. */
+  async remove(id: string, now = Date.now()): Promise<Maintenance> {
+    await this.reload(now);
+    const m = this.get(id, now);
     await this.#db.kysely.transaction().execute(async (trx) => {
       await trx.deleteFrom('maintenance_services').where('maintenance_id', '=', id).execute();
       await trx.deleteFrom('maintenance_updates').where('maintenance_id', '=', id).execute();
@@ -398,6 +402,7 @@ export class MaintenanceService {
       await trx.deleteFrom('maintenances').where('id', '=', id).execute();
     });
     await this.reload(now);
+    return m;
   }
 
   /**

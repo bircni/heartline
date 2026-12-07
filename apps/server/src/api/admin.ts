@@ -464,14 +464,12 @@ export function adminRoutes(app: AppContext) {
     return c.json(m);
   });
   r.delete('/maintenance/:id', write, async (c) => {
-    const id = c.req.param('id');
-    const title = app.maintenance.list().find((m) => m.id === id)?.title ?? id;
-    await app.maintenance.remove(id);
+    const m = await app.maintenance.remove(c.req.param('id'));
     await audit(c, {
       action: 'maintenance.delete',
       entityType: 'maintenance',
-      entityId: id,
-      summary: `Deleted maintenance “${title}”`,
+      entityId: m.id,
+      summary: `Deleted maintenance “${m.title}”`,
     });
     return c.body(null, 204);
   });

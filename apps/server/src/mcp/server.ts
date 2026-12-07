@@ -690,13 +690,12 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ id }) =>
       guard('write', async () => {
-        const title = app.maintenance.list().find((m) => m.id === id)?.title ?? id;
-        await app.maintenance.remove(id);
+        const m = await app.maintenance.remove(id);
         await audit({
           action: 'maintenance.delete',
           entityType: 'maintenance',
           entityId: id,
-          summary: `Deleted maintenance “${title}”`,
+          summary: `Deleted maintenance “${m.title}”`,
         });
         return ok({ id, deleted: true }, 'Maintenance deleted.');
       }),
