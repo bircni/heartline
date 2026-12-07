@@ -5,7 +5,7 @@ import type { Db } from '../db/index.ts';
 import type { NotifierService } from '../notify/index.ts';
 import type { IncidentService } from '../services/incidents.ts';
 import { type AuditService, SYSTEM } from '../services/audit.ts';
-import type { MaintenanceService } from '../services/maintenance.ts';
+import { type MaintenanceService, covers } from '../services/maintenance.ts';
 import type { LoadedMonitor } from '../services/monitors.ts';
 import { log } from '../util/log.ts';
 import { dayKey } from '@heartline/shared';
@@ -234,20 +234,27 @@ export class StatusEngine {
 
   /** The status shown before a spell of unreadable results; `failures` is the count it kept. */
   async #lastKnown(monitor: LoadedMonitor, failures: number, before: number): Promise<ServiceStatus> {
-    // Failures below the threshold did not change what was shown, so look past them.
-    const belowThreshold = failures > 0 && failures < monitor.spec.failureThreshold;
-    const row = await this.#db.kysely
-      .selectFrom('check_results')
-      .select('status')
-      .where('monitor_id', '=', monitor.id)
-      .where('checked_at', '<', before)
-      .where('status', 'not in', belowThreshold ? ['unknown', 'down', 'degraded'] : ['unknown'])
-      .orderBy('checked_at', 'desc')
-      .limit(1)
-      .executeTakeFirst();
+    const last = (skip: CheckStatus[]) =>
+      this.#db.kysely
+        .selectFrom('check_results')
+        .select(['status', 'checked_at'])
+        .where('monitor_id', '=', monitor.id)
+        .where('checked_at', '<', before)
+        .where('status', 'not in', skip)
+        .orderBy('checked_at', 'desc')
+        .limit(1)
+        .executeTakeFirst();
+    const row = await last(['unknown']);
     if (!row) return 'unknown';
-    // Below the threshold, a service shows unknown unless it was up before (see nextState).
-    if (belowThreshold) return row.status === 'up' ? 'operational' : 'unknown';
+    // Failures in a maintenance window are stored as they were, but the service showed maintenance.
+    const at = row.checked_at;
+    if (covers(this.#maintenance.spans(monitor.id, at, at), at)) return 'maintenance';
+    // Failures below the threshold did not change what was shown, so look past them.
+    if (failures > 0 && failures < monitor.spec.failureThreshold) {
+      const earlier = await last(['unknown', 'down', 'degraded']);
+      // Below the threshold, a service shows unknown unless it was up before (see nextState).
+      return earlier?.status === 'up' ? 'operational' : 'unknown';
+    }
     return SERVICE_STATUS[row.status as CheckStatus];
   }
 

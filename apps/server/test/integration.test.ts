@@ -190,6 +190,21 @@ describe('status engine', () => {
     expect(await record('web', 'up', at(16))).toEqual({ from: 'maintenance', to: 'operational' });
     expect(h.sent).toHaveLength(2);
     expect(heard).toEqual(['web: maintenance → down', 'web: down → operational']);
+
+    // An unreadable check right after the window: what counts is the window, not the failures in it.
+    const again = await window(20);
+    await record('web', 'down', at(21));
+    await end(again.id, 25);
+    await record('web', 'unknown', at(26));
+    expect(await record('web', 'down', at(27))).toEqual({ from: 'unknown', to: 'down' });
+    expect(h.sent).toHaveLength(3);
+    const fixed = await window(30);
+    await record('web', 'down', at(31));
+    await end(fixed.id, 35);
+    await record('web', 'unknown', at(36));
+    expect(await record('web', 'up', at(37))).toEqual({ from: 'unknown', to: 'operational' });
+    expect(h.sent).toHaveLength(3);
+    expect(heard).toEqual(['web: maintenance → down', 'web: down → operational', 'web: maintenance → down']);
   });
 
   it('serves fine-grained latency for short ranges and daily points beyond raw retention', async () => {
