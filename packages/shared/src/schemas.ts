@@ -302,6 +302,13 @@ const MIN_TIMEOUT_MS = 100;
 // Node's timers cannot wait longer than about 24.8 days; a longer timeout ends every check at once.
 const MAX_TIMEOUT_MS = 24 * 86_400_000;
 
+/** `1.1.1.1`, `1.1.1.1:53`, `2606:4700::1111` or `[2606:4700::1111]:53`, which is what the resolver takes. */
+function isDnsServer(value: string): boolean {
+  const m = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(value) ?? /^([^:]+)(?::\d{1,5})?$/.exec(value);
+  const host = m?.[1] ?? value;
+  return z.ipv4().safeParse(host).success || z.ipv6().safeParse(host).success;
+}
+
 /** A monitor spec as written in status.yaml, the API or MCP. */
 export const monitorSpecSchema = storedMonitorSpecSchema.superRefine((m, ctx) => {
   if (m.interval < MIN_INTERVAL_MS)
@@ -314,6 +321,34 @@ export const monitorSpecSchema = storedMonitorSpecSchema.superRefine((m, ctx) =>
       message: `must be at most ${formatDuration(MAX_TIMEOUT_MS)}`,
       path: ['timeout'],
     });
+  // Settings the checks cannot run with; without these rules a typo shows as an outage, not an error.
+  if ('host' in m && m.host.startsWith('-'))
+    ctx.addIssue({ code: 'custom', message: 'cannot start with "-"', path: ['host'] });
+  if (m.type === 'dns' && m.server !== undefined && !isDnsServer(m.server))
+    ctx.addIssue({
+      code: 'custom',
+      message: 'must be an IP address, optionally with a port: 1.1.1.1, 1.1.1.1:53 or [2606:4700::1111]:53',
+      path: ['server'],
+    });
+  if (m.type === 'http') {
+    if (m.expect.status?.length === 0)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'list at least one status code, or leave it out for any 2xx or 3xx',
+        path: ['expect', 'status'],
+      });
+    if (m.expect.bodyRegex !== undefined) {
+      try {
+        RegExp(m.expect.bodyRegex);
+      } catch {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'invalid regular expression',
+          path: ['expect', 'bodyRegex'],
+        });
+      }
+    }
+  }
 });
 export type MonitorSpec = z.output<typeof monitorSpecSchema>;
 export type MonitorSpecInput = z.input<typeof monitorSpecSchema>;

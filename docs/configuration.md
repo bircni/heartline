@@ -71,7 +71,7 @@ groups:
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `http`     | `url`, `method`, `headers`, `body`, `followRedirects`, `ignoreTls`, `expect.status`, `expect.bodyContains`, `expect.bodyRegex`, `expect.json` (`path.to.field: value`) |
 | `tcp`      | `host`, `port`                                                                                                                                                         |
-| `dns`      | `host`, `record` (A, AAAA, CNAME, MX, TXT, NS, SRV), `server`, `expect`                                                                                                |
+| `dns`      | `host`, `record` (A, AAAA, CNAME, MX, TXT, NS, SRV), `server` (an IP, optionally with `:port`), `expect`                                                               |
 | `tls`      | `host`, `port` (443), `servername`, `minDays` (degraded below)                                                                                                         |
 | `icmp`     | `host`                                                                                                                                                                 |
 | `plugin`   | `plugin`, `args`, see [plugins](../plugins/README.md)                                                                                                                  |

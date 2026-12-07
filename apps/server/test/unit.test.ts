@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { effectiveScope, roleFromGroups } from '../src/auth/roles.ts';
 import { evaluateResponse } from '../src/checks/http.ts';
-import { parsePingOutput } from '../src/checks/network.ts';
+import { parsePingOutput, pingArgs } from '../src/checks/network.ts';
 import { interpretPluginOutput } from '../src/checks/plugins.ts';
 import { ConfigError, interpolateEnv, parseConfig } from '../src/config/load.ts';
 import { configSchema, oidcProviderSchema } from '../src/config/schema.ts';
@@ -224,6 +224,25 @@ describe('monitor specs', () => {
     expect(storedMonitorSpecSchema.safeParse({ ...tcp, interval: 60, timeout: 0 }).success).toBe(true);
   });
 
+  it('reject settings the checks cannot run', () => {
+    const http = { type: 'http', url: 'https://h.example' };
+    expect(issues({ ...http, expect: { bodyRegex: '([a-z' } })).toEqual([
+      'expect.bodyRegex: invalid regular expression',
+    ]);
+    expect(issues({ ...http, expect: { status: [] } })).toEqual([
+      'expect.status: list at least one status code, or leave it out for any 2xx or 3xx',
+    ]);
+    expect(issues({ type: 'icmp', host: '-s65507' })).toEqual(['host: cannot start with "-"']);
+    expect(issues({ type: 'dns', host: 'example.com', server: 'dns.google' })).toEqual([
+      'server: must be an IP address, optionally with a port: 1.1.1.1, 1.1.1.1:53 or [2606:4700::1111]:53',
+    ]);
+    for (const server of ['1.1.1.1', '1.1.1.1:53', '2606:4700::1111', '[2606:4700::1111]:53'])
+      expect(issues({ type: 'dns', host: 'example.com', server })).toBeUndefined();
+    expect(storedMonitorSpecSchema.safeParse({ ...tcp, ...http, expect: { bodyRegex: '(' } }).success).toBe(
+      true,
+    );
+  });
+
   it('are scheduled no faster than every second and no slower than a timer can wait', () => {
     expect(period({ interval: '30s' })).toBe(30_000);
     expect(period({ interval: 0 })).toBe(1000);
@@ -323,6 +342,10 @@ describe('plugin output', () => {
   });
   it('parses ping output', () => {
     expect(parsePingOutput('64 bytes from 1.1.1.1: icmp_seq=0 ttl=57 time=12.4 ms')).toBe(12);
+  });
+  it('never passes the host to ping as an option', () => {
+    expect(pingArgs('-c2', 2500, 'linux')).toEqual(['-c', '1', '-W', '3', '--', '-c2']);
+    expect(pingArgs('db.example', 800, 'darwin')).toEqual(['-c', '1', '-t', '1', '--', 'db.example']);
   });
 });
 

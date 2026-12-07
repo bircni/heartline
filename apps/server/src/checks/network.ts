@@ -89,14 +89,18 @@ export function parsePingOutput(stdout: string): number | null {
   return m ? Math.round(Number(m[1])) : null;
 }
 
+/** One ping within the timeout; `--` keeps a host starting with "-" from being read as an option. */
+export function pingArgs(host: string, timeoutMs: number, platform = process.platform): string[] {
+  const seconds = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
+  return ['-c', '1', platform === 'darwin' ? '-t' : '-W', seconds, '--', host];
+}
+
 export function checkIcmp(spec: Spec<'icmp'>, signal: AbortSignal): Promise<CheckOutcome> {
-  const seconds = Math.max(1, Math.ceil(spec.timeout / 1000));
-  const args =
-    process.platform === 'darwin'
-      ? ['-c', '1', '-t', String(seconds), spec.host]
-      : ['-c', '1', '-W', String(seconds), spec.host];
   return new Promise((resolve) => {
-    const child = spawn('ping', args, { signal, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('ping', pingArgs(spec.host, spec.timeout), {
+      signal,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let out = '';
     child.stdout.on('data', (d: Buffer) => (out += d.toString()));
     child.stderr.on('data', (d: Buffer) => (out += d.toString()));
