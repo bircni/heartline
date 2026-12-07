@@ -196,6 +196,31 @@ describe('subscribers', () => {
     expect(mail.text).toContain('/subscriptions/manage?t=');
   });
 
+  it('get status changes without the raw check message', async () => {
+    h = await harness(
+      yaml('  events: { componentStatus: true }').replace(
+        '{ id: api, name: API,',
+        '{ id: api, name: API, dependsOn: [web],',
+      ),
+    );
+    await subscribe('ops@example.com', { events: ['componentStatus'] });
+    h.mails.length = 0;
+    // Check messages are raw error text: internal addresses, or what a monitored service answered.
+    const message = 'connect to 10.0.0.21:5432 failed, [Sign in again](https://phish.example)';
+    const t = Date.now();
+    for (const id of ['web', 'api'])
+      for (const at of [t, t + 1])
+        await h.runtime.engine.record(
+          h.runtime.monitors.require(id),
+          { status: 'down', latencyMs: null, message },
+          at,
+        );
+    await h.runtime.subscribers.dispatch();
+    const mail = h.mails.find((m) => m.subject === 'API is down')!;
+    expect(mail.text).toContain('Likely cause: Website is down.');
+    for (const m of h.mails) expect(`${m.html}${m.text}`).not.toMatch(/10\.0\.0\.21|phish\.example|Sign in/);
+  });
+
   it('follow one incident, and hear about maintenance', async () => {
     h = await harness(yaml());
     const cookie = await h.login();

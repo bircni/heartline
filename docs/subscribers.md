@@ -37,7 +37,8 @@ off and the button links to the feed.
   Incidents without services and maintenance for all services reach everyone who chose that event.
   Following an incident sends every update of that incident.
 - **What is sent.** Manual incidents follow the _Notify_ switch of each update; an incident or update
-  written up afterwards (`createdAt` in the past) never sends anything.
+  written up afterwards (`createdAt` in the past) never sends anything. A service's status change names
+  a likely upstream cause, never the check's message, which is shown to signed-in users only.
 - **Links.** Every e-mail links to a page to change the choices or unsubscribe, and carries a one-click
   unsubscribe header for mail clients. The links are signed with `AUTH_SECRET`: changing it invalidates
   all of them, and unsubscribing invalidates the subscriber's earlier links. They work without signing in,

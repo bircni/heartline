@@ -85,7 +85,8 @@ export class StatusEngine {
     service: { id: string; name: string };
     from: ServiceStatus;
     to: ServiceStatus;
-    message: string | null;
+    /** The likely upstream cause; never the check's own message. */
+    cause: string | null;
     at: number;
   }) => Promise<void>)[] = [];
   /** Records automatic incidents in the audit log. */
@@ -298,7 +299,7 @@ export class StatusEngine {
     if (!quiet && !firstCheck && (bad || (recovery && from !== 'unknown')))
       for (const l of this.transitionListeners) {
         try {
-          await l({ service, from, to, message, at });
+          await l({ service, from, to, cause, at });
         } catch (error) {
           log.error('status listener failed', { service: monitor.id, error });
         }

@@ -503,7 +503,7 @@ export class SubscriberService {
   async onStatus(e: {
     service: { id: string; name: string };
     to: ServiceStatus;
-    message: string | null;
+    cause: string | null;
     at: number;
   }): Promise<void> {
     const word = e.to === 'operational' ? 'is operational again' : e.to === 'down' ? 'is down' : `is ${e.to}`;
@@ -511,7 +511,7 @@ export class SubscriberService {
       {
         type: 'componentStatus',
         subject: `${e.service.name} ${word}`,
-        body: e.message ?? '',
+        body: e.cause ?? '',
         url: `${this.baseUrl}/services/${e.service.id}`,
         services: [e.service.id],
         at: e.at,
