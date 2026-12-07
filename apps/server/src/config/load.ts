@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { formatDuration } from '@heartline/shared';
-import { parse } from 'yaml';
+import { LineCounter, type YAMLError, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { log } from '../util/log.ts';
 import { type AppConfig, configSchema } from './schema.ts';
@@ -44,13 +44,34 @@ function unknownKeys(input: unknown, output: unknown, path = ''): string[] {
   });
 }
 
+/**
+ * Where a YAML problem is and its kind. yaml's own messages quote the file (the lines around the problem,
+ * the offending token), so a secret written into it would end up in the logs.
+ */
+function yamlIssue(issue: YAMLError, lines: LineCounter): string {
+  const pos = issue.pos[0] >= 0 ? lines.linePos(issue.pos[0]) : null;
+  const at = pos ? ` at line ${pos.line}, column ${pos.col}` : '';
+  return `${at}: ${issue.code.toLowerCase().replaceAll('_', ' ')}`;
+}
+
 export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const lines = new LineCounter();
+  // `<<: *defaults` is a plain key in YAML 1.2; merging it is what people writing it expect.
+  const doc = parseDocument(text, { lineCounter: lines, prettyErrors: false, merge: true });
+  const [problem] = doc.errors;
+  if (problem) throw new ConfigError(`status.yaml is not valid YAML${yamlIssue(problem, lines)}`);
+  for (const warning of doc.warnings) log.warn(`status.yaml${yamlIssue(warning, lines)}`);
   let raw: unknown;
   try {
-    // `<<: *defaults` is a plain key in YAML 1.2; merging it is what people writing it expect.
-    raw = parse(text, { merge: true }) ?? {};
+    raw = doc.toJS() ?? {};
   } catch (error) {
-    throw new ConfigError(`status.yaml is not valid YAML: ${(error as Error).message}`);
+    // yaml names the missing anchor, which may be an unquoted secret (`password: *…`); its other reasons
+    // (too many aliases) quote nothing.
+    const { message } = error as Error;
+    const reason = message.startsWith('Unresolved alias')
+      ? 'an alias (*name) has no anchor; quote values that start with *'
+      : message;
+    throw new ConfigError(`status.yaml is not valid YAML: ${reason}`);
   }
   const input = interpolateEnv(raw, env);
   const result = configSchema.safeParse(input);

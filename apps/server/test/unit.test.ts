@@ -37,6 +37,15 @@ const rollup = (
   ...o,
 });
 
+const errorOf = (yaml: string) => {
+  try {
+    parseConfig(yaml);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('parsed');
+};
+
 describe('durations', () => {
   it('parses compound durations', () => {
     expect(parseDuration('800ms')).toBe(800);
@@ -184,6 +193,40 @@ groups:
   it('rejects an unknown time zone', () => {
     expect(() => parseConfig('site: { timezone: Europe/Berln }')).toThrow(/site\.timezone/);
     expect(parseConfig('site: { timezone: America/New_York }').site.timezone).toBe('America/New_York');
+  });
+
+  it('locates YAML and duration errors without repeating what the file says', () => {
+    expect(errorOf('site: { title: T }\nsmtp: { password: hunter2-secret }}}\n')).toBe(
+      'status.yaml is not valid YAML at line 2, column 35: unexpected token',
+    );
+    // yaml's own reasons quote the token, and an unquoted password may start with `*`, `|`, `>` or `!`.
+    expect(errorOf('smtp:\n  password: |hunter2-secret\n')).toBe(
+      'status.yaml is not valid YAML at line 2, column 14: unexpected token',
+    );
+    expect(errorOf('smtp:\n  password: *hunter2-secret\n')).toBe(
+      'status.yaml is not valid YAML: an alias (*name) has no anchor; quote values that start with *',
+    );
+    // Other alias problems quote nothing and keep yaml's reason.
+    expect(errorOf(`defaults: &d { interval: 1m }\nmany: [${Array(101).fill('*d').join(', ')}]\n`)).toBe(
+      'status.yaml is not valid YAML: Excessive alias count indicates a resource exhaustion attack',
+    );
+    // An unknown tag is a warning; yaml prints those with the tag itself.
+    const emit = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    try {
+      // A key heartline knows, so the only warning is the tag's.
+      parseConfig('site:\n  title: !hunter2-secret\n');
+      expect(emit).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([['status.yaml at line 2, column 10: tag resolve failed']]);
+    } finally {
+      emit.mockRestore();
+      warn.mockRestore();
+    }
+    const duration = errorOf(
+      'groups:\n  - name: Web\n    monitors:\n      - { id: a, name: A, type: icmp, host: x, interval: hunter2-secret }\n',
+    );
+    expect(duration).toContain('interval');
+    expect(duration).not.toContain('hunter2');
   });
 
   it('rejects invalid monitor ids', () => {

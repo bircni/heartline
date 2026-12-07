@@ -11,7 +11,9 @@ export function parseDuration(input: string | number): number {
     total += Number(match[1]) * (UNITS[match[2] as string] ?? 0);
     consumed += match[0].length;
   }
-  if (consumed === 0 || consumed !== text.length) throw new Error(`Invalid duration: "${input}"`);
+  // The value is not repeated: config errors are logged, and a value put in the wrong field may be a secret.
+  if (consumed === 0 || consumed !== text.length)
+    throw new Error('Invalid duration, use e.g. 800ms, 30s, 15m, 26h, 1d or 1h30m');
   return Math.round(total);
 }
 
