@@ -426,7 +426,8 @@ the site's time zone). A `status.yaml` of your own replaces it.
 ### Serving under a sub-path
 
 Give the path in `BASE_URL`, for example `BASE_URL=https://example.com/status`. The UI, API, sign-in and
-assets all live below it. The reverse proxy may strip the prefix or pass it on, both work:
+assets all live below it, and so do the sign-in cookies, so other apps on the host do not get them. The
+reverse proxy may strip the prefix or pass it on, both work:
 
 ```caddyfile
 handle_path /status/* {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ADMIN, BASE, BASE_CONFIG, type Harness, harness } from './helpers.ts';
+import { ADMIN, BASE, BASE_CONFIG, type Harness, cookiesOf, harness } from './helpers.ts';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -56,6 +56,18 @@ describe('BASE_URL with a sub-path', () => {
       .join('; ');
     const me = await h.request(`${PREFIX}/api/v1/me`, { cookie });
     expect((await me.json()).email).toBe(ADMIN.email);
+  });
+
+  it('keeps its cookies below the sub-path, also when signing out', async () => {
+    h = await harness(BASE_CONFIG, { env: { baseUrl: SITE } });
+    const res = await h.request(`${PREFIX}/api/auth/sign-in/email`, { method: 'POST', json: ADMIN });
+    const set = res.headers.getSetCookie();
+    expect(set).not.toEqual([]);
+    for (const c of set) expect(c).toMatch(/; Path=\/heartline(;|$)/);
+    const out = await h.request(`${PREFIX}/api/auth/sign-out`, { method: 'POST', cookie: cookiesOf(res) });
+    const cleared = out.headers.getSetCookie().filter((c) => c.startsWith('heartline.session_token='));
+    expect(cleared).toEqual([expect.stringMatching(/Max-Age=0/)]);
+    expect(cleared[0]).toMatch(/; Path=\/heartline(;|$)/);
   });
 
   it('advertises the MCP resource and sends OAuth sign-ins to the prefixed login page', async () => {

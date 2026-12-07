@@ -142,7 +142,13 @@ export function authOptions(
       },
     },
     session: { expiresIn: 60 * 60 * 24 * 14, updateAge: 60 * 60 * 24 },
-    advanced: { cookiePrefix: 'heartline', useSecureCookies: env.baseUrl.startsWith('https://') },
+    advanced: {
+      cookiePrefix: 'heartline',
+      useSecureCookies: env.baseUrl.startsWith('https://'),
+      // Below a sub-path the cookies stay there: other apps on the host do not get them, and a heartline
+      // below another path has cookies of its own instead of signing this one out.
+      defaultCookieAttributes: { path: prefix || '/' },
+    },
     // heartline limits these routes per client IP itself (rateLimit.auth). better-auth's own limiter, on in
     // production, ignores trustProxy and puts clients it cannot place into one bucket shared by everyone.
     rateLimit: { enabled: false },
