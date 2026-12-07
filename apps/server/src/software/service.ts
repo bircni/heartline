@@ -919,7 +919,10 @@ export class SoftwareService {
     const inv = await this.inventory();
     const q = (v: unknown) => {
       const s = v === null || v === undefined ? '' : String(v);
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      // Spreadsheets run a cell starting with = + - @ (or a tab or CR) as a formula; a leading ' keeps it text.
+      const formula = /^[=+\-@\t\r]/.test(s);
+      const cell = formula ? `'${s}` : s;
+      return formula || /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
     };
     const lines = [
       'service,product,version,latest,cycle,eol,urgency,score,critical,high,medium,low,unknown,top_reason',
