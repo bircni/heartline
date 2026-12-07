@@ -1,13 +1,18 @@
 # Configuration
 
 Everything lives in one `status.yaml`; `${VAR}` and `${VAR:-default}` are read from the environment.
-Monitors defined there are read-only in the UI. The file reloads automatically, including ConfigMap
-updates. YAML anchors and merge keys (`<<: *defaults`) work for settings several monitors share; keys
-heartline does not know are ignored and named in a warning in the log, except top-level keys starting
-with `x-`, a place for such anchors (`x-defaults: &defaults {...}`).
+Monitors defined there are read-only in the UI. YAML anchors and merge keys (`<<: *defaults`) work for
+settings several monitors share; keys heartline does not know are ignored and named in a warning in the
+log, except top-level keys starting with `x-`, a place for such anchors (`x-defaults: &defaults {...}`).
 [`status.example.yaml`](../status.example.yaml) is a complete starting point. The `auth` block
 (local accounts, seeded users, OIDC sign-in) is described in [auth.md](auth.md), `software` in
 [software.md](software.md) and `subscribers` in [subscribers.md](subscribers.md).
+
+heartline reads the file every two seconds and applies a change once the file has not changed for half a
+second, also when an editor or a ConfigMap update replaces it. With Docker, mount the directory that holds
+it, not the file alone: a file mount keeps the old file after an editor replaced it. An invalid file is
+reported in the log and the running config stays; a change that fails to apply, for example while the
+database is unreachable, is tried again a minute later or as soon as the file changes.
 
 ## Site
 

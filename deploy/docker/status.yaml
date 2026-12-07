@@ -1,5 +1,6 @@
-# Default configuration of the container image. Mount your own status.yaml at /config/status.yaml;
-# this one only needs ADMIN_PASSWORD so `docker run` works out of the box.
+# Default configuration of the container image. Mount a directory with your own status.yaml at /config
+# (not the file alone, or saves that replace it are missed); this one only needs ADMIN_PASSWORD so
+# `docker run` works out of the box.
 site:
   title: ${SITE_TITLE:-Status}
   timezone: ${TZ:-UTC}

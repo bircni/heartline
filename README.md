@@ -61,8 +61,9 @@ Open http://localhost:3000. Without a config file heartline monitors itself; sig
 `admin@example.com` (or `ADMIN_EMAIL`) with your `ADMIN_PASSWORD`, see
 [`deploy/docker/status.yaml`](deploy/docker/status.yaml).
 
-Then describe your own services in a `status.yaml` and mount it with
-`-v "$PWD/status.yaml:/config/status.yaml:ro"`. It reloads on every change:
+Then describe your own services in `config/status.yaml` and mount the directory with
+`-v "$PWD/config:/config:ro"`. It reloads on every change (a mount of the file alone misses saves from
+editors that replace the file):
 
 ```yaml
 site: { title: Homelab status, timezone: Europe/Berlin }

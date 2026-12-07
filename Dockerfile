@@ -48,7 +48,7 @@ COPY apps/server/package.json ./apps/server/
 COPY apps/server/src ./apps/server/src
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 COPY plugins /plugins
-# Minimal default config (needs only ADMIN_PASSWORD); mount your own status.yaml over it.
+# Minimal default config (needs only ADMIN_PASSWORD); mount a directory with your status.yaml at /config.
 COPY deploy/docker/status.yaml /config/status.yaml
 RUN mkdir -p /data && chown node:node /data
 

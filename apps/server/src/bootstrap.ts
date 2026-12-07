@@ -1,11 +1,10 @@
-import { type FSWatcher, watch } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { sha256 } from './util/ids.ts';
 import type { SiteInfo } from '@heartline/shared';
 import { type Auth, createAuth, mcpAvailable, migrateAuth, seedUsers } from './auth/auth.ts';
 import { TokenService } from './auth/tokens.ts';
 import { PluginRegistry } from './checks/plugins.ts';
-import { loadConfig } from './config/load.ts';
+import { parseConfig } from './config/load.ts';
 import type { AppConfig, NotifierConfig } from './config/schema.ts';
 import type { AppContext } from './context.ts';
 import { type Db, openDb } from './db/index.ts';
@@ -26,6 +25,13 @@ import { SoftwareService } from './software/service.ts';
 import { type MailTransport, SubscriberService } from './services/subscribers.ts';
 import { StatusEngine } from './status/engine.ts';
 import { log } from './util/log.ts';
+
+/** How often status.yaml is read for changes. */
+const CONFIG_POLL_MS = 2_000;
+/** How long status.yaml must stay unchanged before it is applied, so a half-written file is not. */
+const CONFIG_SETTLE_MS = 500;
+/** How long a config that failed to apply waits before it is tried again. */
+const CONFIG_RETRY_MS = 60_000;
 
 export interface Runtime extends AppContext {
   applyConfig(config: AppConfig): Promise<void>;
@@ -134,7 +140,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   engine.transitionListeners.push((e) => subscribers.onStatus(e));
   scheduler.housekeepingTasks.push({ name: 'subscriber outbox', run: (now) => subscribers.prune(30, now) });
 
-  const applyConfig = async (next: AppConfig) => {
+  const apply = async (next: AppConfig) => {
     config = next;
     notifier.configure(next.notifiers, next.site.title);
     incidents.notifyIncidents = next.notifications.incidents;
@@ -188,10 +194,17 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
     await templates.reconcile(next);
     await seedUsers(auth, next, db);
   };
+  // One apply at a time, so a slow one cannot be overtaken by the next and finish last.
+  let applying: Promise<void> = Promise.resolve();
+  const applyConfig = (next: AppConfig): Promise<void> => {
+    const run = applying.then(() => apply(next));
+    applying = run.catch(() => {});
+    return run;
+  };
   await applyConfig(config);
 
-  let watcher: FSWatcher | null = null;
-  let reloadTimer: NodeJS.Timeout | null = null;
+  let configTimer: NodeJS.Timeout | null = null;
+  let reloading: Promise<void> | null = null;
   let maintenanceTimer: NodeJS.Timeout | null = null;
   let tickTimer: NodeJS.Timeout | null = null;
 
@@ -235,40 +248,65 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
           void maintenance.tick().catch((error) => log.error('maintenance tick failed', { error }));
       }, 15_000);
       tickTimer.unref();
-      let lastHash = sha256(await readFile(env.configPath, 'utf8').catch(() => ''));
-      try {
-        // ConfigMap updates swap a symlink; watching the path catches both edits and swaps.
-        watcher = watch(env.configPath, { persistent: false }, () => {
-          if (reloadTimer) clearTimeout(reloadTimer);
-          reloadTimer = setTimeout(async () => {
-            try {
-              const hash = sha256(await readFile(env.configPath, 'utf8'));
-              if (hash === lastHash) return;
-              lastHash = hash;
-              await applyConfig(await loadConfig(env.configPath));
-              log.info('reloaded status.yaml');
-              // Every replica reloads; one entry is enough.
-              if (scheduler.isLeader)
-                await audit.record(SYSTEM, {
-                  action: 'config.reload',
-                  entityType: 'config',
-                  entityId: null,
-                  summary: 'Reloaded status.yaml',
-                });
-            } catch (error) {
-              log.error('status.yaml reload failed; keeping the previous config', {
-                error: (error as Error).message,
-              });
-            }
-          }, 500);
+      // Editors and ConfigMap updates replace the file, and a watch on it ends with the first
+      // replacement, so the file is read on a timer instead.
+      let applied: string | null = sha256(await readFile(env.configPath, 'utf8').catch(() => ''));
+      // Content that did not apply: an invalid file waits for the next edit, a failed apply is retried.
+      let skip: { hash: string; until: number } | null = null;
+      const reload = async () => {
+        const text = await readFile(env.configPath, 'utf8').catch(() => null);
+        // A file written in place can be read half-way, so it waits until the file has stopped changing.
+        // The time is taken after reading, so a write still going on shows; a time ahead of the clock
+        // (a file from another host) is no reason to wait.
+        const modified = (await stat(env.configPath).catch(() => null))?.mtimeMs;
+        if (text === null || modified === undefined) return;
+        const age = Date.now() - modified;
+        if (age >= 0 && age < CONFIG_SETTLE_MS) return;
+        const hash = sha256(text);
+        if (hash === applied || (skip?.hash === hash && Date.now() < skip.until)) return;
+        let next: AppConfig;
+        try {
+          next = parseConfig(text);
+        } catch (error) {
+          skip = { hash, until: Infinity };
+          log.error('status.yaml is invalid; keeping the running config', {
+            error: (error as Error).message,
+          });
+          return;
+        }
+        try {
+          await applyConfig(next);
+        } catch (error) {
+          // It may be half applied, so whatever comes next is applied, also the old text put back.
+          applied = null;
+          skip = { hash, until: Date.now() + CONFIG_RETRY_MS };
+          log.error('applying status.yaml failed; trying again in a minute', {
+            error: (error as Error).message,
+          });
+          return;
+        }
+        applied = hash;
+        skip = null;
+        log.info('reloaded status.yaml');
+        // Every replica reloads; one entry is enough.
+        if (scheduler.isLeader)
+          await audit.record(SYSTEM, {
+            action: 'config.reload',
+            entityType: 'config',
+            entityId: null,
+            summary: 'Reloaded status.yaml',
+          });
+      };
+      configTimer = setInterval(() => {
+        reloading ??= reload().finally(() => {
+          reloading = null;
         });
-      } catch (error) {
-        log.warn('cannot watch config file for changes', { error });
-      }
+      }, CONFIG_POLL_MS);
+      configTimer.unref();
     },
     async stop() {
-      watcher?.close();
-      if (reloadTimer) clearTimeout(reloadTimer);
+      if (configTimer) clearInterval(configTimer);
+      await reloading;
       if (maintenanceTimer) clearInterval(maintenanceTimer);
       if (tickTimer) clearInterval(tickTimer);
       await software.stop();
