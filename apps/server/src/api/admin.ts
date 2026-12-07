@@ -25,6 +25,7 @@ import {
   ConflictError,
   NotFoundError,
   ValidationError,
+  auditSpec,
   redactSpec,
   restoreSecrets,
   validateMonitorSpec,
@@ -145,7 +146,7 @@ export function adminRoutes(app: AppContext) {
       entityType: 'monitor',
       entityId: m.id,
       summary: `Created monitor ${m.name}`,
-      detail: { group: group.id, spec: input.spec },
+      detail: { group: group.id, spec: auditSpec(spec) },
     });
     const created = (await adminMonitors()).find((x) => x.id === m.id);
     return c.json(
@@ -169,7 +170,7 @@ export function adminRoutes(app: AppContext) {
       entityType: 'monitor',
       entityId: m.id,
       summary: `Updated monitor ${m.name}`,
-      detail: { group: group.id, spec },
+      detail: { group: group.id, spec: auditSpec(spec) },
     });
     return c.json((await adminMonitors()).find((x) => x.id === c.req.param('id')));
   });

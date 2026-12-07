@@ -134,6 +134,31 @@ describe('MCP with API tokens', () => {
     expect(notifierDenied.body.result.isError).toBe(true);
   });
 
+  it('keeps monitor credentials out of the audit log', async () => {
+    const cookie = await h.login();
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'mcp', scopes: ['admin'] },
+      })
+    ).json();
+    const spec = {
+      id: 'x',
+      name: 'X',
+      type: 'http',
+      url: 'https://api.example/h?token=URL-SECRET',
+      headers: { Authorization: 'Bearer HDR-SECRET' },
+    };
+    for (const name of ['create_monitor', 'update_monitor']) {
+      const res = await rpc(token, 'tools/call', { name, arguments: { id: 'x', group: 'X', spec } });
+      expect(res.body.result.isError).toBeUndefined();
+    }
+    const audit = await (await h.request('/api/v1/admin/audit?entityType=monitor', { cookie })).json();
+    expect(audit).toHaveLength(2);
+    expect(JSON.stringify(audit)).not.toMatch(/URL-SECRET|HDR-SECRET/);
+  });
+
   it('challenges unauthenticated requests with protected resource metadata', async () => {
     const res = await h.request('/mcp', {
       method: 'POST',

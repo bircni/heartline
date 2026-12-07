@@ -25,7 +25,7 @@ import { OAUTH_SCOPES, oauthScopesToScopes, scopeAtLeast } from '../auth/roles.t
 import { describeTarget, runCheck } from '../checks/index.ts';
 import type { AppContext } from '../context.ts';
 import { groupFor, groupInputSchema } from '../api/admin.ts';
-import { ConflictError, restoreSecrets, validateMonitorSpec } from '../services/monitors.ts';
+import { ConflictError, auditSpec, restoreSecrets, validateMonitorSpec } from '../services/monitors.ts';
 import { URGENCY_RANK } from '../software/urgency.ts';
 import { log } from '../util/log.ts';
 import { APP_VERSION } from '../util/pkg.ts';
@@ -368,7 +368,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
           entityType: 'monitor',
           entityId: m.id,
           summary: `Created monitor ${m.name}`,
-          detail: { group: g.id, spec: parsed },
+          detail: { group: g.id, spec: auditSpec(parsed) },
         });
         return ok({ id: m.id, name: m.name, group: m.group, groupId: m.groupId }, 'Monitor created.');
       }),
@@ -400,7 +400,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
           entityType: 'monitor',
           entityId: m.id,
           summary: `Updated monitor ${m.name}`,
-          detail: { group: g.id, spec: parsed },
+          detail: { group: g.id, spec: auditSpec(parsed) },
         });
         return ok({ id: m.id, name: m.name, group: m.group, groupId: m.groupId }, 'Monitor updated.');
       }),

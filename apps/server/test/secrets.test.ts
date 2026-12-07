@@ -167,4 +167,29 @@ describe('monitor secrets', () => {
     expect((await moved.json()).error).toContain('url');
     expect(h.runtime.monitors.require('ui').spec).toMatchObject({ ...spec, name: 'UI 2' });
   });
+
+  it('keeps credentials out of the audit log', async () => {
+    const cookie = await h.login();
+    const spec = {
+      id: 'ui',
+      name: 'UI',
+      type: 'http',
+      url: 'https://api.example/h?access_token=URL-SECRET',
+      method: 'POST',
+      headers: { 'X-Auth': 'HDR-SECRET' },
+      // Kept for the whole retention period, so bodies are left out whatever their fields are named.
+      body: '{"user":"mon","pw":"hunter2-body"}',
+    };
+    const json = { group: 'X', spec };
+    expect((await h.request('/api/v1/admin/monitors', { method: 'POST', cookie, json })).status).toBe(201);
+    expect((await h.request('/api/v1/admin/monitors/ui', { method: 'PUT', cookie, json })).status).toBe(200);
+    const entries = await (await h.request('/api/v1/admin/audit?entityType=monitor', { cookie })).json();
+    expect(entries.map((e: { action: string }) => e.action)).toEqual(['monitor.update', 'monitor.create']);
+    expect(JSON.stringify(entries)).not.toMatch(/URL-SECRET|HDR-SECRET|hunter2-body/);
+    expect(entries[0].detail.spec.url).toBe(`https://api.example/h?access_token=${SECRET_MASK}`);
+    expect(entries.map((e: { detail: { spec: { body: string } } }) => e.detail.spec.body)).toEqual([
+      SECRET_MASK,
+      SECRET_MASK,
+    ]);
+  });
 });

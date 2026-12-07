@@ -339,7 +339,8 @@ Admins find every change under _Audit log_ (`GET /api/v1/admin/audit`, MCP `list
 edited or deleted monitors, incidents, maintenance, users and tokens, from the web, an API token or MCP.
 Automatic incidents, `status.yaml` reloads and monitors removed from it are recorded as _automatic_.
 Secrets in the recorded values (passwords, tokens, client secrets, auth headers) are replaced by
-`[redacted]`.
+`[redacted]`; monitor specs are recorded masked like the admin API shows them, URL credentials included,
+and request bodies are always masked.
 
 ## Rate limits
 

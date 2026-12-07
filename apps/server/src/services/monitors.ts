@@ -80,9 +80,18 @@ function mask(value: unknown, key = ''): unknown {
   return maskValue(value, key);
 }
 
-/** The spec without secrets, for API responses (every role) and the audit log. */
+/** The spec without secrets, for API responses (every role). */
 export function redactSpec(spec: MonitorSpec): MonitorSpec {
   return mask(spec) as MonitorSpec;
+}
+
+/**
+ * The spec for the audit log, which keeps it for the whole retention period: masked like `redactSpec`, and a
+ * request body always, as its secrets may go by any name (`pw=…`).
+ */
+export function auditSpec(spec: MonitorSpec): MonitorSpec {
+  const s = redactSpec(spec);
+  return s.type === 'http' && s.body ? { ...s, body: SECRET_MASK } : s;
 }
 
 function restore(value: unknown, stored: unknown, path: string, key = ''): unknown {
