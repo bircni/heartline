@@ -13,7 +13,7 @@ site:
 # layout: { pastIncidents: true, subscribeDialog: true, statusLabels: true, incidentBox: true }
 
 retention:
-  rawDays: 30 # raw check results; daily rollups are kept forever
+  rawDays: 30 # raw check results; daily rollups are kept as long as their monitor
   auditDays: 365 # audit log entries
 
 # rateLimit:

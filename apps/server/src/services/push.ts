@@ -108,8 +108,15 @@ export class PushService {
     for (const m of this.#monitors.list()) {
       if (m.source !== 'config' || m.spec.type !== 'push' || !m.spec.token) continue;
       const hash = sha256(m.spec.token);
-      if (rows.find((r) => r.monitor_id === m.id)?.token_hash !== hash)
-        await this.#store(m.id, m.spec.token, now);
+      if (rows.find((r) => r.monitor_id === m.id)?.token_hash === hash) continue;
+      // A monitor renamed in status.yaml keeps its token; the old id, now removed, gives up the URL.
+      const holder = rows.find((r) => r.token_hash === hash && r.monitor_id !== m.id);
+      if (holder && !this.#monitors.get(holder.monitor_id))
+        await this.#db.kysely
+          .deleteFrom('monitor_push')
+          .where('monitor_id', '=', holder.monitor_id)
+          .execute();
+      await this.#store(m.id, m.spec.token, now);
     }
   }
 

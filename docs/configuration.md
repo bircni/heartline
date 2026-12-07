@@ -34,7 +34,7 @@ site:
   theme: green # default colour: green, blue, violet, amber or rose; visitors can pick their own
 
 retention:
-  rawDays: 30 # raw check results; daily rollups are kept forever
+  rawDays: 30 # raw check results; daily rollups are kept as long as their monitor
   auditDays: 365 # audit log entries
 ```
 
@@ -90,6 +90,12 @@ between `100ms` and `24d`.
 
 Add a `software` block to track the running version and its vulnerabilities, see
 [software.md](software.md).
+
+A monitor removed from `status.yaml` leaves the page, but its history (checks, daily bars, incidents,
+software versions) is kept for `retention.rawDays`. Put it back with the same `id`, after a typo or an
+undone rename, and it returns with its history; after that time the history is deleted. Each removal is
+in the audit log. A monitor created in the UI with the same `id` takes the history over, but not the push
+URL.
 
 Groups from `status.yaml` come first, in file order, and are read-only in the UI. Admins can add more
 groups under _Groups_ (or `POST /api/v1/admin/groups`), and a monitor created in the UI with a new group
@@ -290,8 +296,9 @@ private and badges do not load; the widget never sends the cookie and shows noth
 
 Admins find every change under _Audit log_ (`GET /api/v1/admin/audit`, MCP `list_audit_log`): who created,
 edited or deleted monitors, incidents, maintenance, users and tokens, from the web, an API token or MCP.
-Automatic incidents and `status.yaml` reloads are recorded as _automatic_. Secrets in the recorded values
-(passwords, tokens, client secrets, auth headers) are replaced by `[redacted]`.
+Automatic incidents, `status.yaml` reloads and monitors removed from it are recorded as _automatic_.
+Secrets in the recorded values (passwords, tokens, client secrets, auth headers) are replaced by
+`[redacted]`.
 
 ## Rate limits
 

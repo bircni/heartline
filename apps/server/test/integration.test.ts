@@ -1,5 +1,8 @@
-import type { Incident, Overview, ServiceDetail } from '@heartline/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type Incident, type Overview, type ServiceDetail, monitorSpecSchema } from '@heartline/shared';
+import type { Kysely, Transaction } from 'kysely';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseConfig } from '../src/config/load.ts';
+import type { Database } from '../src/db/schema.ts';
 import { type Harness, ADMIN, BASE_CONFIG, harness } from './helpers.ts';
 
 let h: Harness;
@@ -282,7 +285,6 @@ describe('monitors via API', () => {
       cookie,
       json: { group: 'Infra', spec: { id: 'ui', name: 'UI', type: 'icmp', host: 'h' } },
     });
-    const { parseConfig } = await import('../src/config/load.ts');
     await h.runtime.applyConfig(parseConfig(BASE_CONFIG.replace(/      - \{ id: api.*\n/, ''), {}));
     expect(
       h.runtime.monitors
@@ -290,6 +292,181 @@ describe('monitors via API', () => {
         .map((m) => m.id)
         .toSorted(),
     ).toEqual(['ui', 'web']);
+  });
+});
+
+const withoutApi = BASE_CONFIG.replace(/ {6}- \{ id: api.*\n/, '');
+/** Rows that belong to the api monitor. */
+const rows = async (table: string, column = 'monitor_id') =>
+  (
+    await (h.runtime.db.kysely as Kysely<any>)
+      .selectFrom(table)
+      .select(column)
+      .where(column, '=', 'api')
+      .execute()
+  ).length;
+/** Runs `between` when the next transaction starts, like another replica writing in the meantime. */
+const beforeNextTransaction = (between: () => Promise<unknown>) => {
+  const db = h.runtime.db.kysely;
+  const transaction = db.transaction.bind(db);
+  vi.spyOn(db, 'transaction').mockImplementationOnce(() => {
+    const builder = transaction();
+    const execute = builder.execute.bind(builder);
+    return Object.assign(builder, {
+      execute: async <T>(fn: (trx: Transaction<Database>) => Promise<T>) => {
+        await between();
+        return execute(fn);
+      },
+    });
+  });
+};
+
+describe('monitors removed from status.yaml', () => {
+  it('are hidden, keep their history for the raw retention period and come back with it', async () => {
+    const cookie = await h.login();
+    await record('api', 'down');
+    const incident = (await (
+      await h.request('/api/v1/admin/incidents', {
+        method: 'POST',
+        cookie,
+        json: { title: 'API down', message: 'Looking into it', services: ['api'], notify: false },
+      })
+    ).json()) as Incident;
+    const window = await (
+      await h.request('/api/v1/admin/maintenance', {
+        method: 'POST',
+        cookie,
+        json: {
+          title: 'Upgrade',
+          startsAt: new Date(Date.now() + 86_400_000),
+          endsAt: new Date(Date.now() + 90_000_000),
+          services: ['api'],
+          notify: false,
+        },
+      })
+    ).json();
+
+    await h.runtime.applyConfig(parseConfig(withoutApi, {}));
+    expect(h.runtime.monitors.list().map((m) => m.id)).toEqual(['web']);
+    expect((await h.request('/api/v1/services/api')).status).toBe(404);
+    expect(await rows('check_results')).toBe(1);
+    expect(await rows('daily_rollups')).toBe(1);
+    const audit = await (await h.request('/api/v1/admin/audit?entityId=api', { cookie })).json();
+    expect(audit).toMatchObject([
+      { action: 'monitor.delete', summary: 'Removed monitor API from status.yaml' },
+    ]);
+    // Incidents and maintenance still name it and can be edited.
+    const shown = (await (await h.request(`/api/v1/incidents/${incident.id}`)).json()) as Incident;
+    expect(shown.services).toMatchObject([{ id: 'api', name: 'API' }]);
+    const edited = await h.request(`/api/v1/admin/incidents/${incident.id}`, {
+      method: 'PATCH',
+      cookie,
+      json: { title: 'API was down', services: ['api'] },
+    });
+    expect(edited.status).toBe(200);
+    const resolved = await h.request(`/api/v1/admin/incidents/${incident.id}/updates`, {
+      method: 'POST',
+      cookie,
+      json: {
+        status: 'resolved',
+        message: 'Fixed',
+        notify: false,
+        services: [{ id: 'api', status: 'operational' }],
+      },
+    });
+    expect(resolved.status).toBe(200);
+    const moved = await h.request(`/api/v1/admin/maintenance/${window.id}`, {
+      method: 'PUT',
+      cookie,
+      json: { title: 'Database upgrade', services: ['api'] },
+    });
+    expect(moved.status).toBe(200);
+    expect((await moved.json()).services).toEqual([{ id: 'api', name: 'API' }]);
+
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
+    expect(h.runtime.monitors.list().map((m) => m.id)).toEqual(['web', 'api']);
+    const back = (await (await h.request('/api/v1/services/api')).json()) as ServiceDetail;
+    expect(back.checks.map((c) => c.status)).toEqual(['down']);
+    expect(back.incidents.map((i) => i.title)).toEqual(['API was down']);
+
+    await h.runtime.applyConfig(parseConfig(withoutApi, {}));
+    await h.runtime.start();
+    await h.runtime.scheduler.housekeeping(Date.now() + 29 * 86_400_000);
+    expect(await rows('monitors', 'id')).toBe(1);
+    await h.runtime.scheduler.housekeeping(Date.now() + 31 * 86_400_000);
+    expect(await rows('monitors', 'id')).toBe(0);
+    expect(await rows('daily_rollups')).toBe(0);
+    expect(await rows('incident_services')).toBe(0);
+  });
+
+  it('can be taken over by a monitor created in the UI', async () => {
+    const cookie = await h.login();
+    await record('api', 'up');
+    await h.runtime.applyConfig(parseConfig(withoutApi, {}));
+    const res = await h.request('/api/v1/admin/monitors', {
+      method: 'POST',
+      cookie,
+      json: { group: 'Web', spec: { id: 'api', name: 'API', type: 'tcp', host: '127.0.0.1', port: 2 } },
+    });
+    expect(res.status).toBe(201);
+    expect(h.runtime.monitors.require('api').source).toBe('db');
+    expect(await rows('check_results')).toBe(1);
+  });
+
+  it('do not hand their push URL to a monitor that takes over the id', async () => {
+    const token = 'fixed-token-of-the-backup-job';
+    const withPush = BASE_CONFIG.replace(
+      '    monitors:\n',
+      `    monitors:\n      - { id: backup, name: Backup, type: push, token: ${token} }\n`,
+    );
+    await h.runtime.applyConfig(parseConfig(withPush, {}));
+    expect((await h.request(`/api/v1/push/${token}`)).status).toBe(200);
+    await h.runtime.applyConfig(parseConfig(BASE_CONFIG, {}));
+    // Like MCP create_monitor, which does not issue a new push URL.
+    const spec = monitorSpecSchema.parse({ id: 'backup', name: 'Backup', type: 'push' });
+    await h.runtime.monitors.create(spec, h.runtime.monitors.require('web').groupId);
+    expect((await h.request(`/api/v1/push/${token}`)).status).toBe(404);
+  });
+
+  it('hand their fixed push URL to the monitor they were renamed to, and take it back', async () => {
+    const token = 'fixed-token-of-the-backup-job';
+    const named = (id: string) =>
+      BASE_CONFIG.replace(
+        '    monitors:\n',
+        `    monitors:\n      - { id: ${id}, name: Backup, type: push, token: ${token} }\n`,
+      );
+    const pushedTo = async () => {
+      expect((await h.request(`/api/v1/push/${token}`)).status).toBe(200);
+      const results = await h.runtime.db.kysely.selectFrom('check_results').select('monitor_id').execute();
+      return results.map((r) => r.monitor_id).toSorted();
+    };
+    await h.runtime.applyConfig(parseConfig(named('backup'), {}));
+    expect(await pushedTo()).toEqual(['backup']);
+    await h.runtime.applyConfig(parseConfig(named('nightly'), {}));
+    expect(await pushedTo()).toEqual(['backup', 'nightly']);
+    await h.runtime.applyConfig(parseConfig(named('backup'), {}));
+    expect(await pushedTo()).toEqual(['backup', 'backup', 'nightly']);
+  });
+
+  it('are not deleted when they came back in the meantime', async () => {
+    await record('api', 'up');
+    await h.runtime.applyConfig(parseConfig(withoutApi, {}));
+    // status.yaml brings it back after the purge looked for removed monitors, before it deletes them.
+    beforeNextTransaction(() => h.runtime.applyConfig(parseConfig(BASE_CONFIG, {})));
+    expect(await h.runtime.monitors.purgeRemoved(Date.now() + 1)).toBe(0);
+    expect(h.runtime.monitors.list().map((m) => m.id)).toEqual(['web', 'api']);
+    expect(await rows('check_results')).toBe(1);
+  });
+
+  it('are reported by the one instance that removed them', async () => {
+    const config = parseConfig(withoutApi, {});
+    let other: unknown;
+    // Another replica applies the same file after this one read the monitors, before it writes.
+    beforeNextTransaction(async () => {
+      other = await h.runtime.monitors.reconcile(config);
+    });
+    expect(await h.runtime.monitors.reconcile(config)).toEqual([]);
+    expect(other).toEqual([{ id: 'api', name: 'API' }]);
   });
 });
 

@@ -2,10 +2,11 @@ import { PGlite, types } from '@electric-sql/pglite';
 import type { Overview } from '@heartline/shared';
 import { Kysely, PGliteDialect } from 'kysely';
 import { describe, expect, it } from 'vitest';
+import { parseConfig } from '../src/config/load.ts';
 import type { Db } from '../src/db/index.ts';
 import { openDb } from '../src/db/index.ts';
 import type { Database } from '../src/db/schema.ts';
-import { harness } from './helpers.ts';
+import { BASE_CONFIG, harness } from './helpers.ts';
 
 /** The same scenario against any Postgres: migrations, upserts, bigint timestamps, auth tables. */
 async function exercise(db: Db) {
@@ -41,6 +42,11 @@ async function exercise(db: Db) {
     expect(await rl.take(rl.shared, 'pg-test', bucket, t + 1)).toBeGreaterThan(0);
     expect(await rl.take(rl.shared, 'pg-test', bucket, t + 60_000)).toBeNull();
     expect((await h.request('/api/v1/admin/audit', { cookie })).status).toBe(200);
+    // A monitor that leaves status.yaml is kept until the purge.
+    const withoutApi = parseConfig(BASE_CONFIG.replace(/ {6}- \{ id: api.*\n/, ''), {});
+    expect(await h.runtime.monitors.reconcile(withoutApi)).toEqual([{ id: 'api', name: 'API' }]);
+    expect(await h.runtime.monitors.reconcile(withoutApi)).toEqual([]);
+    expect(await h.runtime.monitors.purgeRemoved(Date.now() + 1)).toBe(1);
   } finally {
     await h.close();
   }

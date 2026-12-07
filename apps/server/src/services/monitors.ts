@@ -96,6 +96,8 @@ export async function purgeMonitorRows(
 export class MonitorService {
   #db: Db;
   #monitors: LoadedMonitor[] = [];
+  /** Names of monitors that left status.yaml, for incidents and maintenance that still list them. */
+  #removed = new Map<string, string>();
   #listeners = new Set<() => void>();
 
   constructor(db: Db) {
@@ -121,8 +123,17 @@ export class MonitorService {
     return m;
   }
 
-  /** Makes config-defined monitors match status.yaml; UI-created monitors are left alone. */
-  async reconcile(config: AppConfig): Promise<void> {
+  /** Display name of a service, also of one that left status.yaml; the id if there is none. */
+  name(id: string): string {
+    return this.get(id)?.name ?? this.#removed.get(id) ?? id;
+  }
+
+  /**
+   * Makes config-defined monitors match status.yaml; UI-created monitors are left alone. Monitors that
+   * left the file are hidden but keep their history, so a typo or a rename that is undone costs nothing;
+   * purgeRemoved deletes them later. Returns the monitors removed now.
+   */
+  async reconcile(config: AppConfig): Promise<{ id: string; name: string }[]> {
     const db = this.#db.kysely;
     const now = Date.now();
     const wanted = config.groups.flatMap((g) =>
@@ -130,11 +141,16 @@ export class MonitorService {
     );
     const existing = await db.selectFrom('monitors').select(['id', 'source']).execute();
     const bySource = new Map(existing.map((r) => [r.id, r.source]));
+    const keep = new Set(wanted.map((w) => w.spec.id));
+    const dropped = existing.filter((r) => r.source === 'config' && !keep.has(r.id)).map((r) => r.id);
 
-    await db.transaction().execute(async (trx) => {
+    const removed = await db.transaction().execute(async (trx) => {
       for (const w of wanted) {
         if (bySource.get(w.spec.id) === 'db') {
           log.warn('status.yaml monitor replaces a UI-created monitor with the same id', { id: w.spec.id });
+        }
+        if (bySource.get(w.spec.id) === 'removed') {
+          log.info('status.yaml brings back a removed monitor with its history', { id: w.spec.id });
         }
         const row = {
           group_id: w.group,
@@ -151,15 +167,54 @@ export class MonitorService {
           .onConflict((oc) => oc.column('id').doUpdateSet(row))
           .execute();
       }
-      const keep = new Set(wanted.map((w) => w.spec.id));
-      const dropped = existing.filter((r) => r.source === 'config' && !keep.has(r.id)).map((r) => r.id);
-      for (const id of dropped) await purgeMonitorRows(trx, id);
+      if (!dropped.length) return [];
+      // Only rows still from status.yaml: another replica applying the same file reports its own.
+      return trx
+        .updateTable('monitors')
+        .set({ source: 'removed', updated_at: now })
+        .where('id', 'in', dropped)
+        .where('source', '=', 'config')
+        .returning(['id', 'name'])
+        .execute();
     });
     await this.reload();
+    if (removed.length)
+      log.warn('monitors left status.yaml; their history is kept for retention.rawDays', {
+        ids: removed.map((r) => r.id),
+        days: config.retention.rawDays,
+      });
     for (const m of this.#monitors) {
       const missing = m.spec.dependsOn.filter((id) => !this.get(id));
       if (missing.length) log.warn('dependsOn names unknown services, ignoring them', { id: m.id, missing });
     }
+    return removed;
+  }
+
+  /** Deletes monitors that left status.yaml before `before`, with their history. Returns how many. */
+  async purgeRemoved(before: number): Promise<number> {
+    const rows = await this.#db.kysely
+      .selectFrom('monitors')
+      .select('id')
+      .where('source', '=', 'removed')
+      .where('updated_at', '<', before)
+      .execute();
+    if (!rows.length) return 0;
+    return this.#db.kysely.transaction().execute(async (trx) => {
+      let purged = 0;
+      for (const r of rows) {
+        // Only while it is still removed: a reload may have brought it back, or the UI taken over its id.
+        const res = await trx
+          .deleteFrom('monitors')
+          .where('id', '=', r.id)
+          .where('source', '=', 'removed')
+          .where('updated_at', '<', before)
+          .executeTakeFirst();
+        if (!Number(res.numDeletedRows)) continue;
+        await purgeMonitorRows(trx, r.id);
+        purged++;
+      }
+      return purged;
+    });
   }
 
   async reload(): Promise<void> {
@@ -175,7 +230,12 @@ export class MonitorService {
       .orderBy('monitors.name')
       .execute();
     const next: LoadedMonitor[] = [];
+    const removed = new Map<string, string>();
     for (const r of rows) {
+      if (r.source === 'removed') {
+        removed.set(r.id, r.name);
+        continue;
+      }
       const parsed = storedMonitorSpecSchema.safeParse(JSON.parse(r.spec));
       if (!parsed.success) {
         log.error('stored monitor spec is invalid, skipping', { id: r.id });
@@ -193,6 +253,7 @@ export class MonitorService {
       });
     }
     this.#monitors = next;
+    this.#removed = removed;
     for (const fn of this.#listeners) fn();
   }
 
@@ -200,21 +261,31 @@ export class MonitorService {
   async create(spec: MonitorSpec, groupId: string): Promise<LoadedMonitor> {
     if (this.get(spec.id)) throw new ConflictError(`a service with id "${spec.id}" already exists`);
     const now = Date.now();
-    await this.#db.kysely
-      .insertInto('monitors')
-      .values({
-        id: spec.id,
-        group_id: groupId,
-        name: spec.name,
-        type: spec.type,
-        spec: JSON.stringify(spec),
-        source: 'db',
-        position: 100_000 + this.#monitors.length,
-        paused: 0,
-        created_at: now,
-        updated_at: now,
-      })
-      .execute();
+    await this.#db.kysely.transaction().execute(async (trx) => {
+      // A monitor that left status.yaml gives way. Its history stays with the id, its push URL does not.
+      const taken = await trx
+        .deleteFrom('monitors')
+        .where('id', '=', spec.id)
+        .where('source', '=', 'removed')
+        .executeTakeFirst();
+      if (Number(taken.numDeletedRows))
+        await trx.deleteFrom('monitor_push').where('monitor_id', '=', spec.id).execute();
+      await trx
+        .insertInto('monitors')
+        .values({
+          id: spec.id,
+          group_id: groupId,
+          name: spec.name,
+          type: spec.type,
+          spec: JSON.stringify(spec),
+          source: 'db',
+          position: 100_000 + this.#monitors.length,
+          paused: 0,
+          created_at: now,
+          updated_at: now,
+        })
+        .execute();
+    });
     await this.reload();
     return this.require(spec.id);
   }

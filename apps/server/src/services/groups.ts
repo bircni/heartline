@@ -100,6 +100,7 @@ export class GroupService {
         .selectFrom('monitors')
         .select('id')
         .where('group_id', '=', g.id)
+        .where('source', '!=', 'removed')
         .limit(1)
         .executeTakeFirst();
       if (used)
@@ -167,6 +168,7 @@ export class GroupService {
       .selectFrom('monitors')
       .select('id')
       .where('group_id', '=', id)
+      .where('source', '!=', 'removed')
       .limit(1)
       .executeTakeFirst();
     if (used) throw new ConflictError('move or delete the services in this group first');

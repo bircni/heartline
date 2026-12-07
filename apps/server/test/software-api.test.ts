@@ -216,6 +216,29 @@ describe('software inventory', () => {
     expect(d.urgency).toBe('medium');
   });
 
+  it('keeps the software history of a monitor removed from status.yaml', async () => {
+    const cookie = await h.login();
+    await h.request('/api/v1/admin/monitors/git/software/refresh', { method: 'POST', cookie });
+    const withoutGit = CONFIG().replace(/ {6}- id: git\n(?: {8}.*\n)+/, '');
+    await h.runtime.applyConfig(parseConfig(withoutGit, {}));
+    await h.runtime.scheduler.start();
+    await h.runtime.software.tick();
+    // Gone from the page, so it no longer counts in the overview banner.
+    const o = (await (await h.request('/api/v1/overview?days=7', { cookie })).json()) as Overview;
+    expect(o.security).toEqual({ critical: 0, high: 0 });
+
+    await h.runtime.applyConfig(parseConfig(CONFIG(), {}));
+    const d = (await (await h.request('/api/v1/services/git/software', { cookie })).json()) as SoftwareDetail;
+    expect(d).toMatchObject({ version: '1.22.0', urgency: 'critical' });
+    expect(d.vulnerabilities).toHaveLength(2);
+    const history = await h.runtime.db.kysely
+      .selectFrom('monitor_software_history')
+      .select('version')
+      .where('monitor_id', '=', 'git')
+      .execute();
+    expect(history).toEqual([{ version: '1.22.0' }]);
+  });
+
   it('rejects refreshes for services without a software block', async () => {
     const cookie = await h.login();
     const res = await h.request('/api/v1/admin/monitors/plain/software/refresh', { method: 'POST', cookie });

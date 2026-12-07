@@ -176,7 +176,7 @@ export class MaintenanceService {
 
   #dto(w: Window, now: number): Maintenance {
     const occ = occurrence(w, now);
-    const services: ServiceRef[] = w.services.map((id) => ({ id, name: this.#monitors.get(id)?.name ?? id }));
+    const services: ServiceRef[] = w.services.map((id) => ({ id, name: this.#monitors.name(id) }));
     const active = this.#activeAt(w, now);
     let status = w.status;
     let startedAt = w.startedAt;
@@ -293,7 +293,8 @@ export class MaintenanceService {
     if (endsAt <= startsAt) throw new ConflictError('endsAt must be after startsAt');
     const recurrence = patch.recurrence === undefined ? w.recurrence : patch.recurrence;
     if (recurrence) parseRecurrence(startsAt, recurrence);
-    if (patch.services) for (const s of patch.services) this.#monitors.require(s);
+    // Services already in the window stay, also when their monitor has left status.yaml.
+    for (const s of patch.services ?? []) if (!w.services.includes(s)) this.#monitors.require(s);
     await this.#db.kysely.transaction().execute(async (trx) => {
       await trx
         .updateTable('maintenances')

@@ -96,6 +96,13 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
       },
     },
     {
+      name: 'removed monitors',
+      run: async (now) => {
+        const purged = await monitors.purgeRemoved(now - config.retention.rawDays * 86_400_000);
+        if (purged) log.info('deleted monitors removed from status.yaml', { monitors: purged });
+      },
+    },
+    {
       name: 'rate limits',
       run: (now) =>
         rateLimiter.prune(
@@ -189,7 +196,14 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
     await plugins.load();
     await maintenance.reload();
     await groups.reconcile(next);
-    await monitors.reconcile(next);
+    // Only the instance that removed a monitor records it, so replicas do not repeat the entry.
+    for (const m of await monitors.reconcile(next))
+      await audit.record(SYSTEM, {
+        action: 'monitor.delete',
+        entityType: 'monitor',
+        entityId: m.id,
+        summary: `Removed monitor ${m.name} from status.yaml`,
+      });
     await push.syncConfigTokens();
     await groups.prune(next);
     await templates.reconcile(next);

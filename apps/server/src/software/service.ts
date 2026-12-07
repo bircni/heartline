@@ -186,7 +186,11 @@ export class SoftwareService {
   async #syncRows(now: number): Promise<void> {
     const db = this.#db.kysely;
     const tracked = this.#tracked();
-    const rows = await db.selectFrom('monitor_software').select(['monitor_id', 'product']).execute();
+    const rows = await db
+      .selectFrom('monitor_software')
+      .leftJoin('monitors', 'monitors.id', 'monitor_software.monitor_id')
+      .select(['monitor_software.monitor_id', 'monitor_software.product', 'monitors.source'])
+      .execute();
     const have = new Map(rows.map((r) => [r.monitor_id, r.product]));
     for (const m of tracked) {
       const product = m.spec.software?.product as string;
@@ -222,7 +226,10 @@ export class SoftwareService {
       }
     }
     const ids = new Set(tracked.map((m) => m.id));
-    const stale = rows.filter((r) => !ids.has(r.monitor_id)).map((r) => r.monitor_id);
+    // Rows of a monitor that left status.yaml stay until MonitorService.purgeRemoved deletes its history.
+    const stale = rows
+      .filter((r) => !ids.has(r.monitor_id) && r.source !== 'removed')
+      .map((r) => r.monitor_id);
     for (const id of stale) {
       await db.deleteFrom('monitor_software').where('monitor_id', '=', id).execute();
       await db.deleteFrom('monitor_vulnerabilities').where('monitor_id', '=', id).execute();
@@ -929,9 +936,13 @@ export class SoftwareService {
 
   /** Counts of services at critical and high urgency, for the overview banner. */
   async security(): Promise<{ critical: number; high: number }> {
+    // Only services on the page; one that left status.yaml keeps its rows for a while.
+    const ids = this.#tracked().map((m) => m.id);
+    if (!ids.length) return { critical: 0, high: 0 };
     const rows = await this.#db.kysely
       .selectFrom('monitor_software')
       .select(['urgency_level'])
+      .where('monitor_id', 'in', ids)
       .where('urgency_level', 'in', ['critical', 'high'])
       .execute();
     return {

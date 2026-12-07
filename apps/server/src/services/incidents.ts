@@ -65,10 +65,6 @@ export class IncidentService {
     this.#notifier = notifier;
   }
 
-  #name(id: string): string {
-    return this.#monitors.get(id)?.name ?? id;
-  }
-
   async #hydrate(rows: IncidentTable[], drafts: boolean): Promise<Incident[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => r.id);
@@ -108,7 +104,7 @@ export class IncidentService {
         .filter((l) => l.incident_id === r.id)
         .map((l) => ({
           id: l.monitor_id,
-          name: this.#name(l.monitor_id),
+          name: this.#monitors.name(l.monitor_id),
           status: l.status as ComponentStatus,
         })),
       updates: updates
@@ -124,7 +120,7 @@ export class IncidentService {
             .filter((c) => c.update_id === u.id)
             .map((c) => ({
               id: c.monitor_id,
-              name: this.#name(c.monitor_id),
+              name: this.#monitors.name(c.monitor_id),
               oldStatus: c.old_status as ComponentStatus | null,
               newStatus: c.new_status as ComponentStatus,
             })),
@@ -290,7 +286,8 @@ export class IncidentService {
     const changes = affected(input.services ?? [], current.impact)
       .map((s) => ({ ...s, old: current.services.find((c) => c.id === s.id)?.status ?? null }))
       .filter((s) => s.old !== s.status);
-    for (const s of changes) this.#monitors.require(s.id);
+    // Services already on the incident stay, also when their monitor has left status.yaml.
+    for (const s of changes) if (s.old === null) this.#monitors.require(s.id);
     const createdAt = input.createdAt?.getTime() ?? now;
     if (createdAt > now + BACKFILL_MS) throw new ValidationError('createdAt cannot be in the future');
     if (createdAt < current.createdAt)
@@ -362,7 +359,9 @@ export class IncidentService {
             : s,
         )
       : null;
-    if (services) for (const s of services) this.#monitors.require(s.id);
+    // Services already on the incident stay, also when their monitor has left status.yaml.
+    for (const s of services ?? [])
+      if (!current.services.some((c) => c.id === s.id)) this.#monitors.require(s.id);
     const statuses = (services ?? current.services).map((s) => s.status);
     await this.#db.kysely.transaction().execute(async (trx) => {
       const fields: Partial<IncidentTable> = { updated_at: Math.max(current.updatedAt, now) };

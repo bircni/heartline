@@ -7,7 +7,8 @@ export interface MonitorTable {
   name: string;
   type: string;
   spec: string;
-  source: 'config' | 'db';
+  /** `removed`: left status.yaml; hidden, its history kept until MonitorService.purgeRemoved. */
+  source: 'config' | 'db' | 'removed';
   position: number;
   paused: number;
   created_at: number;
