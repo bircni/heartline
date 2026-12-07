@@ -71,7 +71,8 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   await migrateAuth(env, config, db);
   await forgetIdpTokens(db);
 
-  const auth: Auth = createAuth(env, config, db, opts.devOrigins, () => config);
+  const audit = new AuditService(db);
+  const auth: Auth = createAuth(env, config, db, opts.devOrigins, () => config, audit);
   if (mcpAvailable(env)) await dropUnreadableSigningKeys(auth);
   const plugins = new PluginRegistry(env.pluginsDir);
   await plugins.load();
@@ -81,7 +82,6 @@ export async function bootstrap(opts: BootstrapOptions): Promise<Runtime> {
   const notifier = new NotifierService(db, env.baseUrl, opts.fetchImpl);
   const maintenance = new MaintenanceService(db, monitors, notifier);
   const incidents = new IncidentService(db, monitors, notifier);
-  const audit = new AuditService(db);
   const rateLimiter = new RateLimiter(db);
   const engine = new StatusEngine(db, notifier, incidents, maintenance);
   engine.audit = audit;

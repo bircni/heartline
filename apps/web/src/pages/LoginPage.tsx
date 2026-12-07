@@ -16,6 +16,13 @@ export function safeRedirect(value: string | null): string {
     : '/admin';
 }
 
+/** Text for the `error` that better-auth puts on the login URL when a single sign-on is refused. */
+export function signInError(code: string): string {
+  if (code === 'account_not_linked')
+    return 'A user with this e-mail address already exists here, so single sign-on cannot take it over. Sign in as before, or ask an admin to delete that user first.';
+  return code.replace(/_/g, ' ');
+}
+
 export function LoginPage() {
   const boot = useBootstrap();
   const me = useMe();
@@ -27,9 +34,7 @@ export function LoginPage() {
   const next = safeRedirect(new URLSearchParams(search).get('redirect'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(
-    errorParam ? decodeURIComponent(errorParam).replace(/_/g, ' ') : null,
-  );
+  const [error, setError] = useState<string | null>(errorParam ? signInError(errorParam) : null);
   const [busy, setBusy] = useState(false);
 
   // Already signed in (e.g. back from Gitea): resume the MCP authorization or go to the admin area.

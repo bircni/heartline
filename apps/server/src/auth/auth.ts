@@ -1,3 +1,4 @@
+import type { Role } from '@heartline/shared';
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { mcp } from '@better-auth/mcp';
@@ -8,6 +9,7 @@ import { type Jwk, genericOAuth, jwt } from 'better-auth/plugins';
 import type { AppConfig } from '../config/schema.ts';
 import type { Db } from '../db/index.ts';
 import { type Env, basePathOf } from '../env.ts';
+import type { AuditService } from '../services/audit.ts';
 import { log } from '../util/log.ts';
 import { OAUTH_SCOPES, isRole, roleFromGroups } from './roles.ts';
 
@@ -29,16 +31,19 @@ export function mcpAvailable(env: Pick<Env, 'baseUrl' | 'mcpEnabled'>): boolean 
 }
 
 /**
- * Roles mapped from OIDC groups, waiting for the user row to be created. `role` is not an input
- * field (users must not set it themselves), so better-auth drops it from the mapped profile.
+ * Roles mapped from OIDC groups at sign-in, keyed by provider and the IdP's subject. They are applied when
+ * better-auth creates or updates that account, so only after it decided which user the identity belongs
+ * to. `role` is not an input field (users must not set it themselves), so the mapped profile cannot carry it.
  */
-const pendingRoles = new Map<string, { role: string; at: number }>();
+const pendingRoles = new Map<string, { role: Role; at: number }>();
+const pendingKey = (providerId: string, subject: unknown) => `${providerId}\n${String(subject)}`;
 
-function takePendingRole(email: string): string | undefined {
+function takePendingRole(providerId: string, accountId: string): Role | undefined {
   const now = Date.now();
   for (const [k, v] of pendingRoles) if (now - v.at > 10 * 60_000) pendingRoles.delete(k);
-  const hit = pendingRoles.get(email.toLowerCase());
-  pendingRoles.delete(email.toLowerCase());
+  const key = pendingKey(providerId, accountId);
+  const hit = pendingRoles.get(key);
+  pendingRoles.delete(key);
   return hit?.role;
 }
 
@@ -48,9 +53,34 @@ export function authOptions(
   db: Db,
   extraOrigins: string[] = [],
   liveConfig: () => AppConfig = () => config,
+  audit?: AuditService,
 ) {
   // Under a sub-path (BASE_URL=https://example.com/status) every auth route and page lives below it.
   const prefix = basePathOf(env.baseUrl);
+  /** Gives the user of an OIDC account the role its groups map to, once linking has succeeded. */
+  const applyPendingRole = async (account: { userId: string; providerId: string; accountId: string }) => {
+    const role = takePendingRole(account.providerId, account.accountId);
+    if (!role) return;
+    const user = await db.kysely
+      .selectFrom('user')
+      .select(['name', 'role'])
+      .where('id', '=', account.userId)
+      .executeTakeFirst();
+    if (!user || user.role === role) return;
+    await db.kysely.updateTable('user').set({ role }).where('id', '=', account.userId).execute();
+    const provider =
+      liveConfig().auth.oidc.find((p) => p.id === account.providerId)?.name ?? account.providerId;
+    await audit?.record(
+      { kind: 'system', name: provider },
+      {
+        action: 'user.role',
+        entityType: 'user',
+        entityId: account.userId,
+        summary: `Changed the role of ${user.name} to ${role} (${provider} groups)`,
+        detail: { role, provider: account.providerId },
+      },
+    );
+  };
   return {
     appName: config.site.title,
     baseURL: new URL(env.baseUrl).origin,
@@ -59,6 +89,8 @@ export function authOptions(
     database: { db: db.kysely, type: db.kind },
     trustedOrigins: [new URL(env.baseUrl).origin, ...extraOrigins],
     emailAndPassword: { enabled: config.auth.local, disableSignUp: true, minPasswordLength: 12 },
+    // An IdP vouching for an e-mail address must not take over the user that has it here.
+    account: { accountLinking: { disableImplicitLinking: true } },
     user: {
       additionalFields: {
         role: { type: 'string', required: false, defaultValue: 'viewer', input: false },
@@ -85,17 +117,11 @@ export function authOptions(
       account: {
         create: {
           before: async (account) => ({ data: { ...account, accessToken: null, refreshToken: null } }),
+          after: applyPendingRole,
         },
         update: {
           before: async (account) => ({ data: { ...account, accessToken: null, refreshToken: null } }),
-        },
-      },
-      user: {
-        create: {
-          before: async (user) => {
-            const role = typeof user.email === 'string' ? takePendingRole(user.email) : undefined;
-            return { data: role ? { ...user, role } : user };
-          },
+          after: applyPendingRole,
         },
       },
       session: {
@@ -172,18 +198,11 @@ export function authOptions(
                     throw new APIError('FORBIDDEN', {
                       message: `Your ${p.name} account is not allowed to sign in here.`,
                     });
-                  const email = typeof profile.email === 'string' ? profile.email : null;
-                  if (email) {
-                    // First sign-in: applied when the user row is created. Later sign-ins: keep the
-                    // role in sync with group membership.
-                    pendingRoles.set(email.toLowerCase(), { role, at: Date.now() });
-                    await db.kysely
-                      .updateTable('user')
-                      .set({ role })
-                      .where('email', '=', email.toLowerCase())
-                      .execute();
-                  }
-                  return { role };
+                  // The account is keyed by the OIDC subject, or by `id` for plain OAuth 2 providers.
+                  for (const subject of [profile.sub, profile.id])
+                    if (subject !== undefined && subject !== null)
+                      pendingRoles.set(pendingKey(p.id, subject), { role, at: Date.now() });
+                  return {};
                 },
               })),
             }),
@@ -199,8 +218,9 @@ export function createAuth(
   db: Db,
   extraOrigins: string[] = [],
   liveConfig?: () => AppConfig,
+  audit?: AuditService,
 ) {
-  return betterAuth(authOptions(env, config, db, extraOrigins, liveConfig));
+  return betterAuth(authOptions(env, config, db, extraOrigins, liveConfig, audit));
 }
 
 export type Auth = ReturnType<typeof createAuth>;

@@ -27,6 +27,11 @@ OAuth2 application with the redirect URI `https://status.example.com/api/auth/ca
 Roles are re-evaluated on every sign-in, and role mappings follow config reloads. Adding or removing a provider needs a restart.
 heartline only reads who signed in; it does not keep the provider's access or refresh tokens.
 
+Single sign-on never takes over an existing user. When a user with the same e-mail address already exists
+(from `auth.users` or added under _Users_) and has not signed in with that provider before, the sign-in is
+refused, whatever the provider says about the address. Users linked earlier keep working. To move such a
+user to single sign-on, delete it, and its `auth.users` entry, first.
+
 ## MCP
 
 ```sh
