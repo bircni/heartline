@@ -377,6 +377,42 @@ describe('provider monitors in the app', () => {
     expect(detail.upstream).toEqual([{ id: 'github', name: 'GitHub', status: 'down' }]);
   });
 
+  it('keeps incidents that name only third-party services out of the overall status', async () => {
+    h = await harness(CONFIG.replace('provider: github,', 'provider: github, autoIncident: true,'));
+    const t = Date.now() - 10_000;
+    await record('ci', 'up', t);
+    await record('github', 'up', t + 1);
+    await record('github', 'down', t + 2);
+    const overview = async () => (await (await h.request('/api/v1/overview?days=7')).json()) as Overview;
+    let o = await overview();
+    expect(o.activeIncidents.map((i) => [i.title, i.impact])).toEqual([['GitHub is unavailable', 'major']]);
+    expect(o).toMatchObject({
+      status: 'operational',
+      headline: 'All systems operational',
+      summary: '1 of 1 services are operational.',
+    });
+    const v2 = await (await h.request('/api/v2/status.json')).json();
+    expect(v2.status.indicator).toBe('none');
+
+    // An incident that also names one of your own services counts as before.
+    await h.runtime.incidents.create(
+      {
+        title: 'Builds fail',
+        status: 'investigating',
+        message: 'GitHub Actions is down.',
+        services: [
+          { id: 'ci', status: 'degraded' },
+          { id: 'github', status: 'down' },
+        ],
+        notify: false,
+      },
+      null,
+    );
+    o = await overview();
+    expect(o).toMatchObject({ status: 'down', headline: 'Major outage' });
+    expect(o.summary).toMatch(/^Builds fail\. CI is affected\./);
+  });
+
   it('does not alert when a status page becomes unreadable and alerts recovery afterwards', async () => {
     h = await harness(CONFIG);
     const t = Date.now() - 10_000;

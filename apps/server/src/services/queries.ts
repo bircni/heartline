@@ -259,7 +259,12 @@ export class QueryService {
     const { services: all, rollups, days } = await this.#collect(daysCount, end, now);
     const services = all.filter((s) => !s.external);
     const activeIncidents = await this.#d.incidents.list({ activeOnly: true });
-    // Third-party services are shown apart and never decide your own overall status.
+    // Third-party services are shown apart and never decide your own overall status, nor do incidents
+    // that name only them.
+    const externalIds = new Set(all.filter((s) => s.external).map((s) => s.id));
+    const ownIncidents = activeIncidents.filter(
+      (i) => i.services.length === 0 || i.services.some((s) => !externalIds.has(s.id)),
+    );
     const relevant = services.filter((s) => s.status !== 'paused');
     const worst = relevant.reduce<ServiceStatus>(
       (acc, s) => (SEVERITY[s.status] > SEVERITY[acc] ? s.status : acc),
@@ -270,11 +275,11 @@ export class QueryService {
       (s) => s.status === 'down' || s.status === 'partial' || s.status === 'degraded',
     );
     // An open incident's impact counts too, so an incident naming no services still shows (impact none never does).
-    const status: ServiceStatus = activeIncidents.reduce<ServiceStatus>((acc, i) => {
+    const status: ServiceStatus = ownIncidents.reduce<ServiceStatus>((acc, i) => {
       const s = impactStatus(i.impact);
       return SEVERITY[s] > SEVERITY[acc] ? s : acc;
     }, worst);
-    const majorIncident = activeIncidents.some((i) => i.impact === 'major');
+    const majorIncident = ownIncidents.some((i) => i.impact === 'major');
     const down = relevant.filter((s) => s.status === 'down').length;
 
     const headline =
@@ -309,7 +314,7 @@ export class QueryService {
       site: this.#d.site(),
       status,
       headline,
-      summary: activeIncidents[0] ? `${activeIncidents[0].title}. ${summary}` : summary,
+      summary: ownIncidents[0] ? `${ownIncidents[0].title}. ${summary}` : summary,
       operational,
       total: relevant.length,
       days: daysCount,

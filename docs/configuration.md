@@ -196,7 +196,8 @@ deleted with that history after `retention.rawDays`.
 
 `provider` monitors follow the status the provider itself publishes: Atlassian, GitHub,
 Google Workspace, Slack, the Microsoft 365 health of your own tenant, and so on. They show up in
-their own _Third-party services_ section and never change your overall status or headline.
+their own _Third-party services_ section and never change your overall status or headline; neither
+does an incident that names only third-party services, such as their automatic incidents.
 
 ```yaml
 groups:
