@@ -1229,6 +1229,15 @@ const paths: Record<string, Record<string, Op>> = {
       responses: { 204: E204 },
     },
   },
+  '/api/v1/admin/users/{id}/sign-out': {
+    post: {
+      ...scope('admin'),
+      summary: 'Sign a user out everywhere: end their sessions, revoke their API tokens and MCP connections',
+      tags: ['Users'],
+      parameters: [pathId('id', 'User id')],
+      responses: { 204: E204, 404: E404 },
+    },
+  },
   '/api/v1/admin/audit': {
     get: {
       ...scope('admin'),

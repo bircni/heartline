@@ -16,6 +16,7 @@ import {
 } from '@heartline/shared';
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
+import { revokeAccess } from '../auth/auth.ts';
 import { type Vars, principalOf, requireScope } from '../auth/principal.ts';
 import { isRole, maxScopeFor, roleAtLeast, scopeAtLeast } from '../auth/roles.ts';
 import { describeTarget, runCheck } from '../checks/index.ts';
@@ -581,6 +582,19 @@ export function adminRoutes(app: AppContext) {
       detail: { role },
     });
     return c.json(user);
+  });
+  r.post('/users/:id/sign-out', admin, async (c) => {
+    const id = c.req.param('id');
+    const user = (await listUsers()).find((u) => u.id === id);
+    if (!user) throw new NotFoundError('user not found');
+    await revokeAccess(app.db, id);
+    await audit(c, {
+      action: 'user.sign_out',
+      entityType: 'user',
+      entityId: id,
+      summary: `Signed ${user.name} out everywhere (sessions, API tokens, MCP connections)`,
+    });
+    return c.body(null, 204);
   });
   r.delete('/users/:id', admin, async (c) => {
     const p = principalOf(c);

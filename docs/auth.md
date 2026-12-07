@@ -34,6 +34,18 @@ Single sign-on never takes over an existing user. When a user with the same e-ma
 refused, whatever the provider says about the address. Users linked earlier keep working. To move such a
 user to single sign-on, delete it, and its `auth.users` entry, first.
 
+## Revoking access
+
+_Sign out everywhere_ under _Users_ ends a user's sessions and revokes their API tokens and MCP connections;
+they can sign in again. Deleting a user does the same and removes the user. Sessions last 14 days and are
+renewed while in use, and API tokens and MCP connections do not depend on a session, so use one of the two
+when someone leaves or a device is lost. MCP clients keep an access token they already have until it
+expires, at most an hour.
+
+Single sign-on users are checked only when they sign in. Removing someone from the mapped groups refuses
+their next sign-in and signs them out everywhere then, but it does not reach heartline before that: to cut
+them off at once, delete them or sign them out everywhere.
+
 ## MCP
 
 ```sh

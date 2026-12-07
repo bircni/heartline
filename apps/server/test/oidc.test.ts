@@ -72,6 +72,30 @@ describe('OIDC providers', () => {
 });
 
 describe('OIDC roles', () => {
+  it('sign a user out everywhere once their groups no longer allow them in', async () => {
+    idp = await stubIdp();
+    h = await harness(oidcConfig(idp));
+    idp.profile = { sub: 'u1', email: 'ops@idp.test', email_verified: true, name: 'Ops', groups: ['ops'] };
+    const { cookie } = await oidcSignIn(h);
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'ci', scopes: ['write'] },
+      })
+    ).json();
+    idp.profile = { ...idp.profile, groups: [] };
+    expect(await oidcSignIn(h)).toMatchObject({ status: 403, cookie: '' });
+    expect((await h.request('/api/v1/me', { cookie })).status).toBe(204);
+    expect((await h.request('/api/v1/admin/monitors', { token })).status).toBe(401);
+    // Retrying has nothing left to revoke and adds nothing to the audit log.
+    expect(await oidcSignIn(h)).toMatchObject({ status: 403, cookie: '' });
+    const audit: { action: string }[] = await (
+      await h.request('/api/v1/admin/audit?entityType=user', { cookie: await h.login() })
+    ).json();
+    expect(audit.filter((e) => e.action === 'user.sign_out')).toHaveLength(1);
+  });
+
   it('gives a new user the role of their groups', async () => {
     idp = await stubIdp();
     h = await harness(oidcConfig(idp));

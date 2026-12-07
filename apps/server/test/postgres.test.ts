@@ -4,11 +4,12 @@ import { type Overview, monitorSpecSchema } from '@heartline/shared';
 import { Kysely, PGliteDialect, sql } from 'kysely';
 import type pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { revokeAccess } from '../src/auth/auth.ts';
 import { parseConfig } from '../src/config/load.ts';
 import type { Db } from '../src/db/index.ts';
 import { openDb } from '../src/db/index.ts';
 import type { Database } from '../src/db/schema.ts';
-import { BASE_CONFIG, type Harness, harness } from './helpers.ts';
+import { BASE_CONFIG, type Harness, harness, mcpOAuth, mcpRefresh } from './helpers.ts';
 
 /** BASE_CONFIG with a mail server, so visitors can subscribe. */
 const CONFIG = BASE_CONFIG.replace(
@@ -98,6 +99,12 @@ async function exercise(db: Db) {
       '/admin/audit?before=1e30',
     ])
       expect([path, (await h.request(`/api/v1${path}`, { cookie })).status]).toEqual([path, 200]);
+    // Signing a user out everywhere finds the OAuth provider's camelCase tables and deletes from them.
+    const mcp = await mcpOAuth(h);
+    expect(
+      await revokeAccess(db, (await (await h.request('/api/v1/me', { cookie })).json()).id),
+    ).toBeGreaterThan(0);
+    expect((await mcpRefresh(h, mcp)).status).toBe(400);
   } finally {
     await h.close();
   }

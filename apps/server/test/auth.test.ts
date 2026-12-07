@@ -173,3 +173,83 @@ describe('config reloads', () => {
     ).toEqual(['site.baseUrl']);
   });
 });
+
+describe('signing a user out everywhere', () => {
+  it('ends sessions and revokes API tokens and MCP grants', async () => {
+    h = await harness();
+    const admin = await h.login();
+    const editor = { email: 'editor@test.local', password: 'editor-password-123' };
+    const created = await (
+      await h.request('/api/v1/admin/users', {
+        method: 'POST',
+        cookie: admin,
+        json: { ...editor, name: 'Editor', role: 'editor' },
+      })
+    ).json();
+    const session = await h.login(editor.email, editor.password);
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie: session,
+        json: { name: 'ci', scopes: ['write'], expiresInDays: null },
+      })
+    ).json();
+    const mcp = await mcpOAuth(h, { ...editor, scope: 'openid offline_access status:write' });
+
+    const res = await h.request(`/api/v1/admin/users/${created.id}/sign-out`, {
+      method: 'POST',
+      cookie: admin,
+    });
+    expect(res.status).toBe(204);
+    expect((await h.request('/api/v1/me', { cookie: session })).status).toBe(204);
+    expect((await h.request('/api/v1/admin/monitors', { token })).status).toBe(401);
+    expect((await mcpRefresh(h, mcp)).status).toBe(400);
+    const audit = await (await h.request('/api/v1/admin/audit?entityType=user', { cookie: admin })).json();
+    expect(audit[0]).toMatchObject({ action: 'user.sign_out', entityId: created.id });
+
+    // Signing in again still works, and the admin's own session is untouched.
+    expect(
+      (await h.request('/api/v1/me', { cookie: await h.login(editor.email, editor.password) })).status,
+    ).toBe(200);
+    expect((await h.request('/api/v1/me', { cookie: admin })).status).toBe(200);
+  });
+
+  it('revokes MCP grants also while MCP is off', async () => {
+    const file = join(await mkdtemp(join(tmpdir(), 'heartline-mcp-')), 'status.db');
+    const start = (mcpEnabled: boolean) =>
+      harness(BASE_CONFIG, { db: openDb(`sqlite:${file}`), env: { mcpEnabled } });
+    h = await start(true);
+    const mcp = await mcpOAuth(h);
+    await h.close();
+
+    h = await start(false);
+    const admin = await h.login();
+    const me = await (await h.request('/api/v1/me', { cookie: admin })).json();
+    const res = await h.request(`/api/v1/admin/users/${me.id}/sign-out`, { method: 'POST', cookie: admin });
+    expect(res.status).toBe(204);
+    await h.close();
+
+    // Turned back on, the client's refresh token is gone.
+    h = await start(true);
+    expect((await mcpRefresh(h, mcp)).status).toBe(400);
+  });
+
+  it('needs an admin', async () => {
+    h = await harness();
+    const admin = await h.login();
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie: admin,
+        json: { name: 'w', scopes: ['write'] },
+      })
+    ).json();
+    const me = await (await h.request('/api/v1/me', { cookie: admin })).json();
+    expect((await h.request(`/api/v1/admin/users/${me.id}/sign-out`, { method: 'POST', token })).status).toBe(
+      403,
+    );
+    expect(
+      (await h.request('/api/v1/admin/users/nobody/sign-out', { method: 'POST', cookie: admin })).status,
+    ).toBe(404);
+  });
+});

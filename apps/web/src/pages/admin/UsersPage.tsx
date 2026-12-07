@@ -37,6 +37,11 @@ export function UsersPage() {
     },
     meta: { errorToast: true },
   });
+  const signOut = useMutation({
+    mutationFn: (u: UserDto) => api(`/api/v1/admin/users/${u.id}/sign-out`, { method: 'POST' }),
+    onSuccess: (_r, u) => toast(`Signed ${u.name} out everywhere`),
+    meta: { errorToast: true },
+  });
   const remove = useMutation({
     mutationFn: (u: UserDto) => api(`/api/v1/admin/users/${u.id}`, { method: 'DELETE' }),
     onSuccess: async (_r, u) => {
@@ -111,6 +116,28 @@ export function UsersPage() {
               {u.id !== me.data?.id && (
                 <button
                   type="button"
+                  className="btn h-8 px-3"
+                  aria-label={`Sign ${u.name} out everywhere`}
+                  title="Sign out everywhere"
+                  disabled={signOut.isPending}
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: `Sign ${u.name} out everywhere?`,
+                        message:
+                          'Ends their sessions and revokes their API tokens and MCP connections. They can sign in again.',
+                        confirm: 'Sign out everywhere',
+                      })
+                    )
+                      signOut.mutate(u);
+                  }}
+                >
+                  <Icon name="logout" size={16} />
+                </button>
+              )}
+              {u.id !== me.data?.id && (
+                <button
+                  type="button"
                   className="btn-danger h-8 px-3"
                   aria-label={`Delete ${u.name}`}
                   disabled={remove.isPending}
@@ -118,7 +145,8 @@ export function UsersPage() {
                     if (
                       await confirm({
                         title: `Delete ${u.name}?`,
-                        message: 'Their API tokens are revoked and they can no longer sign in.',
+                        message:
+                          'Their sessions, API tokens and MCP connections are revoked and they can no longer sign in.',
                         confirm: 'Delete user',
                       })
                     )

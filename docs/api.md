@@ -67,7 +67,7 @@ Admin (`/api/v1/admin/…`):
 | `POST tokens`, `DELETE tokens/:id` (own; a token below admin only itself; `GET tokens?all=true` needs admin)                       | read  |
 | `POST monitors`, `PUT monitors/:id`, `DELETE monitors/:id`, `POST plugins/test`, `POST notifiers/:id/test`, `DELETE incidents/:id` | admin |
 | `POST monitors/:id/push-token` (new push URL)                                                                                      | admin |
-| `GET users`, `POST users`, `PATCH users/:id`, `DELETE users/:id`                                                                   | admin |
+| `GET users`, `POST users`, `PATCH users/:id`, `DELETE users/:id`, `POST users/:id/sign-out` (sessions, tokens, MCP)                | admin |
 | `GET subscribers`, `DELETE subscribers/:id`                                                                                        | admin |
 | `GET audit?limit&before&entityType&entityId&actor` (newest first; page with `before` = the last `at`)                              | admin |
 

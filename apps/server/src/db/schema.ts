@@ -175,6 +175,17 @@ export interface UserTable {
   updatedAt: ColumnType<Date | string | number, Date | string | number, Date | string | number>;
 }
 
+export interface SessionTable {
+  id: string;
+  userId: string;
+}
+
+/** The OAuth provider's refresh tokens, access tokens and consents: grants of MCP clients. */
+export interface OAuthGrantTable {
+  id: string;
+  userId: string | null;
+}
+
 export interface AccountTable {
   id: string;
   userId: string;
@@ -391,4 +402,8 @@ export interface Database {
   rate_limits: RateLimitTable;
   user: UserTable;
   account: AccountTable;
+  session: SessionTable;
+  oauthRefreshToken: OAuthGrantTable;
+  oauthAccessToken: OAuthGrantTable;
+  oauthConsent: OAuthGrantTable;
 }

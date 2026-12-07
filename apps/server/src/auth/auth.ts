@@ -82,6 +82,36 @@ export function authOptions(
       },
     );
   };
+  /**
+   * Someone whose groups no longer allow them in tries to sign in: the user linked to that identity loses
+   * the sessions, tokens and MCP grants it still has.
+   */
+  const revokeLinkedUser = async (
+    providerId: string,
+    providerName: string,
+    profile: Record<string, unknown>,
+  ) => {
+    const subjects = [profile.sub, profile.id].filter((x) => x !== undefined && x !== null).map(String);
+    if (!subjects.length) return;
+    const linked = await db.kysely
+      .selectFrom('account')
+      .innerJoin('user', 'user.id', 'account.userId')
+      .select(['user.id', 'user.name'])
+      .where('account.providerId', '=', providerId)
+      .where('account.accountId', 'in', subjects)
+      .executeTakeFirst();
+    // A retry finds nothing left to revoke and adds no audit entry.
+    if (!linked || !(await revokeAccess(db, linked.id))) return;
+    await audit?.record(
+      { kind: 'system', name: providerName },
+      {
+        action: 'user.sign_out',
+        entityType: 'user',
+        entityId: linked.id,
+        summary: `Signed ${linked.name} out everywhere: their ${providerName} groups no longer allow them in`,
+      },
+    );
+  };
   return {
     appName: config.site.title,
     baseURL: new URL(env.baseUrl).origin,
@@ -205,10 +235,12 @@ export function authOptions(
                   if (!live)
                     throw new APIError('FORBIDDEN', { message: `Sign-in with ${p.name} is turned off.` });
                   const role = roleFromGroups(live, profile[live.groupsClaim]);
-                  if (role === 'none')
+                  if (role === 'none') {
+                    await revokeLinkedUser(p.id, p.name, profile);
                     throw new APIError('FORBIDDEN', {
                       message: `Your ${p.name} account is not allowed to sign in here.`,
                     });
+                  }
                   // The account is keyed by the OIDC subject, or by `id` for plain OAuth 2 providers.
                   for (const subject of [profile.sub, profile.id])
                     if (subject !== undefined && subject !== null)
@@ -269,6 +301,24 @@ export async function dropUnreadableSigningKeys(auth: Auth): Promise<void> {
     dropped++;
   }
   if (dropped) log.warn('AUTH_SECRET changed: replaced the MCP signing key', { keys: dropped });
+}
+
+/**
+ * Signs a user out everywhere: ends their sessions and revokes their API tokens and the grants of their MCP
+ * clients. Access tokens already issued to MCP clients are short-lived and cannot be refreshed. Returns how
+ * many rows it deleted.
+ */
+export async function revokeAccess(db: Db, userId: string): Promise<number> {
+  const results = [
+    await db.kysely.deleteFrom('session').where('userId', '=', userId).executeTakeFirst(),
+    await db.kysely.deleteFrom('api_tokens').where('user_id', '=', userId).executeTakeFirst(),
+  ];
+  // The OAuth provider's tables exist once MCP was on. Grants in them come back to life when it is on again.
+  const tables = new Set((await db.kysely.introspection.getTables()).map((t) => t.name));
+  for (const table of ['oauthRefreshToken', 'oauthAccessToken', 'oauthConsent'] as const)
+    if (tables.has(table))
+      results.push(await db.kysely.deleteFrom(table).where('userId', '=', userId).executeTakeFirst());
+  return results.reduce((n, r) => n + Number(r.numDeletedRows), 0);
 }
 
 /** Clears the IdP tokens that earlier versions kept on OIDC accounts. */
