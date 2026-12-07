@@ -114,6 +114,7 @@ The client signs in through heartline (Gitea or a local account) and gets at mos
 | [Sign-in, roles and MCP](docs/auth.md)                    | Local accounts, Gitea/OIDC with role mapping, MCP tools by scope                    |
 | [HTTP API](docs/api.md)                                   | Public, software and admin routes; OpenAPI at `/api/v1/openapi.json`                |
 | [Plugins](plugins/README.md)                              | Write a check in any language: exit code, JSON line, arguments                      |
+| [Upgrading and backups](docs/upgrading.md)                | Backups, upgrades, rolling back, what changed since 1.0                             |
 | [Development and releasing](docs/development.md)          | Local setup, tests, project layout, cutting a release with `pnpm release`           |
 
 ## Development

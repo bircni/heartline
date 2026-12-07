@@ -23,6 +23,8 @@ The server runs its TypeScript directly on Node 26 (type stripping) without a bu
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/); the changelog is
 generated from them. `git config core.hooksPath .githooks` turns on a hook that checks each message.
+A change that existing setups will notice, such as a new default or a config that is now rejected, also
+gets a note in [upgrading.md](upgrading.md).
 
 ## Releasing
 
