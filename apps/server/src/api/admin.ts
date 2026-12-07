@@ -134,9 +134,10 @@ export function adminRoutes(app: AppContext) {
     const input = await body(c, monitorInputSchema);
     // Another replica may have created this id, or a service it depends on, since the last refresh.
     await app.monitors.reload();
-    validateMonitorSpec(input.spec, app);
+    const spec = restoreSecrets(input.spec, undefined);
+    validateMonitorSpec(spec, app);
     const group = await groupFor(app, input, principalOf(c));
-    const m = await app.monitors.create(input.spec, group.id);
+    const m = await app.monitors.create(spec, group.id);
     // A new push monitor gets its URL right away; it is shown this once.
     const pushToken = m.spec.type === 'push' && !m.spec.token ? await app.push.rotate(m.id) : null;
     await audit(c, {

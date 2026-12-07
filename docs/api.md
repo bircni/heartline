@@ -68,6 +68,13 @@ Admin (`/api/v1/admin/…`):
 Monitor bodies are `{ groupId, spec }` or `{ group, spec }`, where `group` is a group id or name (the exact
 name first, then one in another letter case) and a new name creates the group.
 
+Specs come back with their secrets masked as `••••••••`, for every role: the push token, the m365 client
+secret, headers, plugin args and other values named like credentials (`token`, `secret`, `pass`, `auth`,
+`key`, `signature`, `cookie`), request bodies that mention one, and URL passwords and such query parameters
+(also in the fragment, and Azure Functions' `code`). A value sent back exactly as shown keeps the stored
+secret; an edited masked URL or a mask with nothing stored behind it (as in a new monitor copied from
+another) is refused, so enter the secret again.
+
 Validation errors answer `400` with `{ error, issues: [{ path, message }] }`, one issue per field. Anonymous
 reads and sign-in attempts are rate limited and answer `429` with `Retry-After` (see `rateLimit` in the
 [configuration](configuration.md#rate-limits)).

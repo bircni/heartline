@@ -38,9 +38,10 @@ Monitors pass args, which reach the plugin as environment variables `STATUS_ARG_
 The environment is minimal (`PATH`, `HOME`, `LANG`, `STATUS_MONITOR_ID` and the args). Server secrets
 are never passed on.
 
-Give args that hold credentials a name containing `token`, `secret`, `pass` or `api_key`
-(`bearer_token`, `db_password`): the status page shows the plugin and its other args, never these.
-URLs in args are shown without user info and query string.
+Give args that hold credentials a name containing `token`, `secret` or `pass`, or `auth` or `key` as a
+word of its own (`bearer_token`, `db_password`, `basic_auth`, `api_key`): the status page shows the
+plugin and its other args, never these, and the admin area masks them. URLs in args are shown without
+user info and query string.
 
 ## Result
 

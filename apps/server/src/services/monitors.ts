@@ -5,6 +5,7 @@ import type { AppConfig } from '../config/schema.ts';
 import type { Db } from '../db/index.ts';
 import type { Database } from '../db/schema.ts';
 import { log } from '../util/log.ts';
+import { SECRET_KEYS, maskUrlSecrets } from '../util/secrets.ts';
 import { configGroupId } from '../util/slug.ts';
 
 export interface LoadedMonitor {
@@ -57,22 +58,56 @@ export class ValidationError extends Error {}
 /** Placeholder the admin API returns instead of stored secrets; sending it back keeps the secret. */
 export const SECRET_MASK = '••••••••';
 
-/** The spec without secrets, for API responses. */
-export function redactSpec(spec: MonitorSpec): MonitorSpec {
-  if (spec.type === 'push' && spec.token) return { ...spec, token: SECRET_MASK };
-  if (spec.type === 'provider' && spec.m365)
-    return { ...spec, m365: { ...spec.m365, clientSecret: SECRET_MASK } };
-  return spec;
+/**
+ * How the API shows one spec value: values under names like `token` or `Authorization` (push token, m365
+ * client secret, headers, plugin args) and request bodies that mention one are masked, and so are the
+ * password and secret query parameters of URLs.
+ */
+function maskValue(value: unknown, key: string): unknown {
+  if (typeof value === 'string' && value !== '') {
+    if (SECRET_KEYS.test(key) || (key === 'body' && SECRET_KEYS.test(value))) return SECRET_MASK;
+    return maskUrlSecrets(value, SECRET_MASK);
+  }
+  return (typeof value === 'number' || typeof value === 'boolean') && SECRET_KEYS.test(key)
+    ? SECRET_MASK
+    : value;
 }
 
-/** Puts stored secrets back where an update sent the mask. */
+function mask(value: unknown, key = ''): unknown {
+  if (Array.isArray(value)) return value.map((v) => mask(v));
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mask(v, k)]));
+  return maskValue(value, key);
+}
+
+/** The spec without secrets, for API responses (every role) and the audit log. */
+export function redactSpec(spec: MonitorSpec): MonitorSpec {
+  return mask(spec) as MonitorSpec;
+}
+
+function restore(value: unknown, stored: unknown, path: string, key = ''): unknown {
+  if (Array.isArray(value))
+    return value.map((v, i) => restore(v, Array.isArray(stored) ? stored[i] : undefined, `${path}[${i}]`));
+  if (value && typeof value === 'object') {
+    const old = stored && typeof stored === 'object' ? (stored as Record<string, unknown>) : {};
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, restore(v, old[k], path ? `${path}.${k}` : k, k)]),
+    );
+  }
+  if (typeof value !== 'string' || !value.includes(SECRET_MASK) || value === stored) return value;
+  // Sent back as shown: keep the stored value. Anything else around a mask cannot be pieced together.
+  if (stored !== undefined && maskValue(stored, key) === value) return stored;
+  throw new ValidationError(
+    value === SECRET_MASK ? `${path} is required` : `${path}: enter the masked secrets again`,
+  );
+}
+
+/**
+ * Puts stored secrets back where an update sent a value exactly as `redactSpec` showed it. Without a
+ * `current` spec (a new monitor) any mask is refused, so a copied spec cannot store it as the secret.
+ */
 export function restoreSecrets(spec: MonitorSpec, current: MonitorSpec | undefined): MonitorSpec {
-  if (spec.type === 'push' && spec.token === SECRET_MASK)
-    return { ...spec, token: current?.type === 'push' ? current.token : undefined };
-  if (spec.type !== 'provider' || spec.m365?.clientSecret !== SECRET_MASK) return spec;
-  const stored = current?.type === 'provider' ? current.m365?.clientSecret : undefined;
-  if (!stored) throw new ValidationError('m365.clientSecret is required');
-  return { ...spec, m365: { ...spec.m365, clientSecret: stored } };
+  return restore(spec, current, '') as MonitorSpec;
 }
 
 /** Deletes a monitor and everything that references it (there are no foreign keys). */

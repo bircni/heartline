@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SECRET_MASK } from '../src/services/monitors.ts';
 import { type Harness, BASE, BASE_CONFIG, harness } from './helpers.ts';
 
 let h: Harness;
@@ -206,6 +207,28 @@ describe('MCP with API tokens', () => {
     expect(JSON.stringify([monitors.body, service.body])).not.toMatch(
       /ARG-SECRET|URL-SECRET|QUERY-SECRET|DSN-SECRET/,
     );
+  });
+
+  it('refuses a masked secret in a new monitor', async () => {
+    const cookie = await h.login();
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie,
+        json: { name: 'mcp', scopes: ['admin'] },
+      })
+    ).json();
+    const spec = {
+      id: 'copy',
+      name: 'Copy',
+      type: 'http',
+      url: 'http://127.0.0.1:1/',
+      headers: { Authorization: SECRET_MASK },
+    };
+    const res = await rpc(token, 'tools/call', { name: 'create_monitor', arguments: { group: 'X', spec } });
+    expect(res.body.result.isError).toBe(true);
+    expect(res.body.result.content[0].text).toBe('headers.Authorization is required');
+    expect(h.runtime.monitors.get('copy')).toBeUndefined();
   });
 });
 

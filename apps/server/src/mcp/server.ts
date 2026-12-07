@@ -357,7 +357,7 @@ export function buildMcpServer(app: AppContext, principal: Principal): McpServer
     },
     async ({ group, spec }) =>
       guard('admin', async () => {
-        const parsed = monitorSpecSchema.parse(spec);
+        const parsed = restoreSecrets(monitorSpecSchema.parse(spec), undefined);
         // Another replica may have created this id, or a service it depends on, since the last refresh.
         await app.monitors.reload();
         validateMonitorSpec(parsed, app);

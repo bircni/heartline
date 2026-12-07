@@ -98,10 +98,12 @@ in the audit log. A monitor created in the UI with the same `id` takes the histo
 URL.
 
 Each service page shows where its check goes: URLs without user info, query string and fragment, and
-plugins with their args, leaving out those named like credentials (`token`, `secret`, `pass`, `api_key`).
-The path is shown as written, so a token in it (`/bot<token>/getMe`, a secret webhook path) is public.
-The messages of recent checks (error text, plugin output) are shown to signed-in users only; an
-automatic incident says that checks are failing and names a likely upstream cause, not the message.
+plugins with their args, leaving out those named like credentials (`token`, `secret`, `pass`, `auth`,
+`key`). The path is shown as written, so a token in it (`/bot<token>/getMe`, a secret webhook path)
+is public. The messages of recent checks (error text, plugin output) are shown to signed-in users only;
+an automatic incident says that checks are failing and names a likely upstream cause, not the message.
+The admin area masks secrets in monitor specs (headers, plugin args, URL passwords and tokens), also for
+admins; see the [API](api.md).
 
 Groups from `status.yaml` come first, in file order, and are read-only in the UI. Admins can add more
 groups under _Groups_ (or `POST /api/v1/admin/groups`), and a monitor created in the UI with a new group

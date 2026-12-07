@@ -406,7 +406,10 @@ const schemas: Record<string, Schema> = {
       }),
       lastCheckedAt: nullable(ts()),
       lastMessage: nullable(str()),
-      spec: ref('MonitorSpec'),
+      spec: {
+        ...ref('MonitorSpec'),
+        description: 'Secrets masked as ••••••••; a value sent back as shown keeps the stored secret',
+      },
     },
     [
       'id',
