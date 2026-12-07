@@ -30,11 +30,17 @@ const BADGE_COLORS: Record<string, string> = {
   none: '#6e7781',
 };
 
+/** Characters XML 1.0 cannot carry, not even escaped; terminal colour codes in check messages bring them in. */
+// oxlint-disable-next-line no-control-regex -- matching control characters is the point
+const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
 function escapeXml(s: string): string {
-  return s.replace(
-    /[<>&"']/g,
-    (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[ch] as string,
-  );
+  return s
+    .replace(NOT_XML, '')
+    .replace(
+      /[<>&"']/g,
+      (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[ch] as string,
+    );
 }
 
 const textWidth = (t: string) => Math.round(t.length * 6.6 + 12);

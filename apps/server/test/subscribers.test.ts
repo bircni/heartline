@@ -563,4 +563,21 @@ describe('feeds', () => {
     const rss = await (await h.request('/api/v1/incidents.rss')).text();
     expect(rss).toContain('Maintenance: Patch day');
   });
+
+  it('stay valid XML when a check message carries terminal colour codes', async () => {
+    h = await harness(yaml());
+    const cookie = await h.login();
+    await incident(cookie, {
+      title: 'Bell \u0007 rang',
+      message: 'Automatic checks are failing: error: \u001b[31mfail\u001b[0m',
+      notify: false,
+    });
+    for (const feed of ['/api/v1/incidents.atom', '/api/v1/incidents.rss']) {
+      const xml = await (await h.request(feed)).text();
+      expect(xml).toContain('[31mfail[0m');
+      // Characters XML 1.0 cannot carry, not even escaped.
+      // oxlint-disable-next-line no-control-regex -- matching control characters is the point
+      expect(xml).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/);
+    }
+  });
 });
