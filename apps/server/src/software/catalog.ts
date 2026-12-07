@@ -1,4 +1,5 @@
 import type { CatalogEntryDto } from '@heartline/shared';
+import { parseVersion } from './version.ts';
 
 export interface CatalogProbe {
   /** Resolved against the monitor URL. */
@@ -39,7 +40,7 @@ const entries: Record<string, EntryInput> = {
     name: 'Gitea',
     endoflife: 'gitea',
     cpe: 'gitea:gitea',
-    osv: { ecosystem: 'Go', name: 'github.com/go-gitea/gitea' },
+    osv: { ecosystem: 'Go', name: 'code.gitea.io/gitea' },
     probe: { path: '/api/v1/version', json: 'version', auth: 'none' },
     github: 'go-gitea/gitea',
     releasesUrl: 'https://github.com/go-gitea/gitea/releases',
@@ -48,7 +49,6 @@ const entries: Record<string, EntryInput> = {
     name: 'Forgejo',
     endoflife: 'forgejo',
     cpe: 'forgejo:forgejo',
-    osv: { ecosystem: 'Go', name: 'codeberg.org/forgejo/forgejo' },
     probe: { path: '/api/v1/version', json: 'version', auth: 'none' },
     releasesUrl: 'https://codeberg.org/forgejo/forgejo/releases',
   },
@@ -56,7 +56,6 @@ const entries: Record<string, EntryInput> = {
     name: 'Nextcloud',
     endoflife: 'nextcloud',
     cpe: 'nextcloud:nextcloud_server',
-    osv: { ecosystem: 'Packagist', name: 'nextcloud/server' },
     probe: { path: '/status.php', json: 'versionstring', auth: 'none' },
     github: 'nextcloud/server',
     releasesUrl: 'https://github.com/nextcloud/server/releases',
@@ -245,7 +244,7 @@ const entries: Record<string, EntryInput> = {
     name: 'Docker Engine',
     endoflife: 'docker-engine',
     cpe: 'docker:docker',
-    osv: { ecosystem: 'Go', name: 'github.com/moby/moby' },
+    osv: { ecosystem: 'Go', name: 'github.com/docker/docker' },
     probe: { path: '/version', json: 'Version', auth: 'none', note: 'only when the engine API is exposed' },
     releasesUrl: 'https://docs.docker.com/engine/release-notes/',
   },
@@ -334,6 +333,20 @@ export const CATALOG: Record<string, CatalogEntry> = Object.fromEntries(
 
 export function getCatalogEntry(slug: string): CatalogEntry | undefined {
   return CATALOG[slug];
+}
+
+/**
+ * The OSV package of a catalog product for the running version. Go modules from v2 on carry their
+ * major version in the path, so a Traefik 2.x install is looked up under `…/traefik/v2`, not `/v3`.
+ */
+export function osvPackageFor(
+  pkg: { ecosystem: string; name: string },
+  version: string,
+): { ecosystem: string; name: string } {
+  const m = pkg.ecosystem === 'Go' ? /^(.+)\/v\d+$/.exec(pkg.name) : null;
+  const major = parseVersion(version).parts[0];
+  if (!m || major === undefined) return pkg;
+  return { ecosystem: pkg.ecosystem, name: major >= 2 ? `${m[1]}/v${major}` : (m[1] as string) };
 }
 
 export function listCatalog(): CatalogEntryDto[] {

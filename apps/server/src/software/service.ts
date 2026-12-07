@@ -16,7 +16,7 @@ import type { LoadedMonitor, MonitorService } from '../services/monitors.ts';
 import { NotFoundError } from '../services/monitors.ts';
 import { log } from '../util/log.ts';
 import { USER_AGENT } from '../util/pkg.ts';
-import { type CatalogEntry, getCatalogEntry } from './catalog.ts';
+import { type CatalogEntry, getCatalogEntry, osvPackageFor } from './catalog.ts';
 import { type ResolvedProbe, probeVersion, resolveProbe } from './probe.ts';
 import { IntelCache, RateGate, type SourceOpts, SourceUnavailable } from './sources/cache.ts';
 import { EndoflifeClient, resolveCycle } from './sources/endoflife.ts';
@@ -528,8 +528,10 @@ export class SoftwareService {
         let anySource = false;
         if (s.sources.osv && product.osv) {
           anySource = true;
+          // A configured package is used as written; Go modules from the catalog follow the major version.
+          const pkg = monitor.spec.software?.osv ?? osvPackageFor(product.osv, version);
           try {
-            const found = await new OsvClient(this.#sourceOpts(this.#gates.osv)).query(product.osv, version);
+            const found = await new OsvClient(this.#sourceOpts(this.#gates.osv)).query(pkg, version);
             for (const v of found) {
               const range = matchedRange(v, version);
               if (range) osvHits.push({ v, range, fixedIn: fixedAfter(v, version) ?? range.fixed });
@@ -558,7 +560,12 @@ export class SoftwareService {
         if (!anySource) {
           // Self-built or private software: nothing to look up, but releases and end-of-life still count.
           noSource = true;
-          errors.push(`no vulnerability source for ${product.name} (no OSV package or CPE known)`);
+          // A product with a CPE but no OSV package is only checked once NVD is on.
+          errors.push(
+            product.cpe && !product.osv && !s.sources.nvd
+              ? `no vulnerability source for ${product.name}: no OSV.dev package is known for it; turn on NVD to check it (set NVD_API_KEY or software.sources.nvd: true)`
+              : `no vulnerability source for ${product.name} (no OSV package or CPE known)`,
+          );
         }
         let kev = new Set<string>();
         if (s.sources.kev && (osvHits.length || nvdHits.length)) {

@@ -13,8 +13,8 @@ const fixture = (name: string) =>
   readFileSync(fileURLToPath(new URL(`./fixtures/intel/${name}`, import.meta.url)), 'utf8');
 
 /** Routes intel requests to fixtures; `fail` makes every source unreachable. */
-function intelFetch(state: { fail: boolean; calls: string[] }) {
-  return async (url: string | URL | Request): Promise<Response | undefined> => {
+function intelFetch(state: { fail: boolean; calls: string[]; osv: unknown[] }) {
+  return async (url: string | URL | Request, init?: RequestInit): Promise<Response | undefined> => {
     const u = new URL(String(url));
     if (u.hostname === 'api.github.com') {
       state.calls.push(u.hostname + u.pathname);
@@ -27,7 +27,10 @@ function intelFetch(state: { fail: boolean; calls: string[] }) {
     if (state.fail) return new Response('nope', { status: 503 });
     const json = (body: string) =>
       new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
-    if (u.hostname === 'api.osv.dev') return json(fixture('osv-query-gitea.json'));
+    if (u.hostname === 'api.osv.dev') {
+      state.osv.push(JSON.parse(String(init?.body)));
+      return json(fixture('osv-query-gitea.json'));
+    }
     if (u.hostname === 'services.nvd.nist.gov') return json(fixture('nvd-gitea.json'));
     if (u.hostname === 'endoflife.date') return json(fixture('eol-gitea.json'));
     return json(fixture('kev.json'));
@@ -58,10 +61,11 @@ auth:
 `;
 
 let h: Harness;
-const state = { fail: false, calls: [] as string[] };
+const state = { fail: false, calls: [] as string[], osv: [] as unknown[] };
 beforeEach(async () => {
   state.fail = false;
   state.calls = [];
+  state.osv = [];
   h = await harness(CONFIG(), { fetchImpl: intelFetch(state), env: { nvdApiKey: 'test-key' } });
 });
 afterEach(async () => {
@@ -107,6 +111,9 @@ describe('software inventory', () => {
         'services.nvd.nist.gov/rest/json/cves/2.0',
       ]),
     );
+    expect(state.osv).toEqual([
+      { package: { ecosystem: 'Go', name: 'code.gitea.io/gitea' }, version: '1.22.0' },
+    ]);
 
     // One notification for the new critical findings, none on the next (unchanged) refresh.
     const notifications = h.sent.filter((s) => s.url === 'https://hooks.example/teams');
@@ -202,6 +209,34 @@ describe('software inventory', () => {
     expect(old.urgency).toBe('critical');
   });
 
+  it('says how to check a product only NVD knows', async () => {
+    await h.close();
+    h = await harness(CONFIG(), { fetchImpl: intelFetch(state) });
+    const cookie = await h.login();
+    const res = await h.request('/api/v1/admin/monitors', {
+      method: 'POST',
+      cookie,
+      json: {
+        group: 'Code',
+        spec: {
+          id: 'forge',
+          name: 'Forge',
+          type: 'http',
+          url: 'http://127.0.0.1:1/',
+          software: { product: 'forgejo', version: { static: '11.0.1' } },
+        },
+      },
+    });
+    expect(res.status).toBe(201);
+    const d = (await (
+      await h.request('/api/v1/admin/monitors/forge/software/refresh', { method: 'POST', cookie })
+    ).json()) as SoftwareDetail;
+    expect(d.reasons).toContain('no vulnerability source known for Forgejo');
+    expect(d.intelError).toContain(
+      'no vulnerability source for Forgejo: no OSV.dev package is known for it; turn on NVD to check it (set NVD_API_KEY or software.sources.nvd: true)',
+    );
+  });
+
   it('announces version changes and refreshes immediately', async () => {
     const cookie = await h.login();
     await h.request('/api/v1/admin/monitors/git/software/refresh', { method: 'POST', cookie });
@@ -237,6 +272,32 @@ describe('software inventory', () => {
       .where('monitor_id', '=', 'git')
       .execute();
     expect(history).toEqual([{ version: '1.22.0' }]);
+  });
+
+  it('looks up the OSV package of the running major version, and configured packages as they are', async () => {
+    const cookie = await h.login();
+    const create = (id: string, software: unknown) =>
+      h.request('/api/v1/admin/monitors', {
+        method: 'POST',
+        cookie,
+        json: { group: 'Code', spec: { id, name: id, type: 'http', url: 'http://127.0.0.1:1/', software } },
+      });
+    expect((await create('traefik', { product: 'traefik', version: { static: '2.11.0' } })).status).toBe(201);
+    expect(
+      (
+        await create('mm', {
+          product: 'mattermost',
+          version: { static: '10.5.0' },
+          osv: { ecosystem: 'Go', name: 'github.com/mattermost/mattermost/server/v8' },
+        })
+      ).status,
+    ).toBe(201);
+    for (const id of ['traefik', 'mm'])
+      await h.request(`/api/v1/admin/monitors/${id}/software/refresh`, { method: 'POST', cookie });
+    expect(state.osv).toEqual([
+      { package: { ecosystem: 'Go', name: 'github.com/traefik/traefik/v2' }, version: '2.11.0' },
+      { package: { ecosystem: 'Go', name: 'github.com/mattermost/mattermost/server/v8' }, version: '10.5.0' },
+    ]);
   });
 
   it('rejects refreshes for services without a software block', async () => {
@@ -353,7 +414,8 @@ describe('version extraction in checks', () => {
         '2 patch releases behind (1.4.0 → 1.4.2)',
         'no vulnerability source known for my-app',
       ]);
-      expect(d.intelError).toMatch(/no vulnerability source/);
+      // The reason stays short; the admin-only source error says why.
+      expect(d.intelError).toContain('no vulnerability source for my-app (no OSV package or CPE known)');
 
       // A catalog product without an endoflife.date entry uses its GitHub repository (tags here).
       const vw = await h.request('/api/v1/admin/monitors', {

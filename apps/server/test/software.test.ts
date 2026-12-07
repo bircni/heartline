@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { monitorSpecSchema } from '@heartline/shared';
 import { describe, expect, it } from 'vitest';
-import { CATALOG, getCatalogEntry } from '../src/software/catalog.ts';
+import { CATALOG, getCatalogEntry, osvPackageFor } from '../src/software/catalog.ts';
 import { cvss3BaseScore, labelToScore, severityFromScore } from '../src/software/cvss.ts';
 import { resolveProbe } from '../src/software/probe.ts';
 import { parseCycles, resolveCycle } from '../src/software/sources/endoflife.ts';
@@ -116,7 +116,20 @@ describe('catalog and probes', () => {
       )
       .map((e) => e.slug);
     expect(badProbe).toEqual([]);
-    expect(getCatalogEntry('gitea')?.osv?.ecosystem).toBe('Go');
+    expect(getCatalogEntry('gitea')?.osv).toEqual({ ecosystem: 'Go', name: 'code.gitea.io/gitea' });
+    // OSV has no records for these; a mapping would report them as free of vulnerabilities.
+    expect(getCatalogEntry('forgejo')?.osv).toBeNull();
+    expect(getCatalogEntry('nextcloud')?.osv).toBeNull();
+  });
+  it('follows the major version of Go modules', () => {
+    const traefik = { ecosystem: 'Go', name: 'github.com/traefik/traefik/v3' };
+    expect(osvPackageFor(traefik, '3.1.0').name).toBe('github.com/traefik/traefik/v3');
+    expect(osvPackageFor(traefik, '2.11.0').name).toBe('github.com/traefik/traefik/v2');
+    expect(osvPackageFor(traefik, '1.7.34').name).toBe('github.com/traefik/traefik');
+    const k8s = { ecosystem: 'Go', name: 'k8s.io/kubernetes' };
+    expect(osvPackageFor(k8s, '1.30.4')).toEqual(k8s);
+    const pypi = { ecosystem: 'PyPI', name: 'thing/v2' };
+    expect(osvPackageFor(pypi, '3.0.0')).toEqual(pypi);
   });
   it('resolves probe modes', () => {
     const http = (software: Record<string, unknown>) =>

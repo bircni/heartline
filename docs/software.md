@@ -47,6 +47,9 @@ Catalog products (`GET /api/v1/admin/software/catalog`): Gitea, Forgejo, Nextclo
 Prometheus, Immich, Vaultwarden, Home Assistant, Jellyfin, Traefik, Keycloak, MinIO, Portainer,
 Proxmox VE, Pi-hole, Paperless-ngx, Synapse, Mastodon, Gotify, Miniflux, authentik, Sonarr, Radarr,
 Kubernetes, Docker, nginx, Caddy, Uptime Kuma, PostgreSQL, MariaDB, Redis, Valkey, Node.js, heartline.
+OSV.dev has no advisories for Forgejo and Nextcloud, so these are only checked through NVD (set
+`NVD_API_KEY`). Go modules from the catalog follow the running major version (Traefik 2.x is looked up
+as `github.com/traefik/traefik/v2`); an `osv` package you configure is used as written.
 
 **Where the latest release comes from**: endoflife.date for catalog products, the product's GitHub
 releases when endoflife.date has no entry, or a `releases` block of your own, which always wins. That

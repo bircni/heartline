@@ -11,7 +11,7 @@
       "database_specific": { "severity": "CRITICAL" },
       "affected": [
         {
-          "package": { "ecosystem": "Go", "name": "github.com/go-gitea/gitea" },
+          "package": { "ecosystem": "Go", "name": "code.gitea.io/gitea" },
           "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.22.3" }] }]
         }
       ],
@@ -31,7 +31,7 @@
       "database_specific": { "severity": "MODERATE" },
       "affected": [
         {
-          "package": { "ecosystem": "Go", "name": "github.com/go-gitea/gitea" },
+          "package": { "ecosystem": "Go", "name": "code.gitea.io/gitea" },
           "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "1.20.0" }, { "fixed": "1.22.1" }] }]
         }
       ],
@@ -42,7 +42,7 @@
       "summary": "Only a git range, must not match",
       "affected": [
         {
-          "package": { "ecosystem": "Go", "name": "github.com/go-gitea/gitea" },
+          "package": { "ecosystem": "Go", "name": "code.gitea.io/gitea" },
           "ranges": [{ "type": "GIT", "events": [{ "introduced": "abc" }, { "fixed": "def" }] }]
         }
       ]

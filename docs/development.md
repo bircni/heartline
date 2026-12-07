@@ -11,6 +11,10 @@ pnpm check        # lint, format, typecheck, test and build across all projects
 pnpm affected     # the same plus e2e, only for projects changed since main
 ```
 
+`LIVE_INTEL=1 pnpm exec vitest run test/catalog-live.test.ts` in `apps/server` checks the product catalog
+against the live OSV.dev API: every OSV package must have advisories. It needs network access, so it is not
+part of `pnpm test`.
+
 Tasks run through [Nx](https://nx.dev) with local and Nx Cloud remote caching; CI runs only affected projects.
 
 The dev admin is `admin@status.local` / `change-me-please`.
