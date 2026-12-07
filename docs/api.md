@@ -84,5 +84,6 @@ another) is refused, so enter the secret again.
 Validation errors answer `400` with `{ error, issues: [{ path, message }] }`, one issue per field. Anonymous
 reads and sign-in attempts are rate limited and answer `429` with `Retry-After` (see `rateLimit` in the
 [configuration](configuration.md#rate-limits)).
+Request bodies over 1 MB answer `413`.
 
 Health: `/healthz`, `/readyz`.

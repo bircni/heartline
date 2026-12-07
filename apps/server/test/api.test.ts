@@ -388,3 +388,35 @@ describe('incident history paging', () => {
     }
   });
 });
+
+describe('request bodies', () => {
+  it('refuses bodies over 1 MB without reading them, also without a credential', async () => {
+    const big = JSON.stringify({ components: ['x'.repeat(1024 * 1024)] });
+    const json = { 'content-type': 'application/json' };
+    const prefs = await h.request('/api/v1/subscribers/me', { method: 'PATCH', headers: json, body: big });
+    expect(prefs.status).toBe(413);
+    expect((await prefs.json()).error).toMatch(/too large/);
+    const signIn = await h.request('/api/auth/sign-in/email', { method: 'POST', headers: json, body: big });
+    expect(signIn.status).toBe(413);
+    // Over a real connection, with and without Content-Length.
+    const url = `http://127.0.0.1:${h.runtime.env.port}/api/v1/subscribers/confirm`;
+    expect((await fetch(url, { method: 'POST', headers: json, body: big })).status).toBe(413);
+    const chunks = Array.from({ length: 40 }, () => new TextEncoder().encode('x'.repeat(64 * 1024)));
+    const streamed = await fetch(url, {
+      method: 'POST',
+      headers: json,
+      body: new ReadableStream({
+        pull(ctrl) {
+          const next = chunks.pop();
+          if (next) ctrl.enqueue(next);
+          else ctrl.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit);
+    expect(streamed.status).toBe(413);
+    // A normal body reaches the route, which refuses the missing token.
+    const small = await h.request('/api/v1/subscribers/me', { method: 'PATCH', json: { events: [] } });
+    expect((await small.json()).error).toMatch(/link is invalid/);
+  });
+});

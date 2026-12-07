@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { type Context, Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { getPath } from 'hono/utils/url';
 import { adminRoutes } from './api/admin.ts';
 import { embedCors, securityHeaders } from './api/cors.ts';
@@ -87,6 +88,9 @@ async function fetchesClient(c: Context<Vars>): Promise<boolean> {
   return ids.some((id) => typeof id === 'string' && /^https?(:\/\/|%3a%2f%2f)/i.test(id));
 }
 
+/** The largest request body read; the biggest legitimate ones (postmortems, 50,000 characters) stay far below. */
+const MAX_BODY = 1024 * 1024;
+
 /** A request path without BASE_URL's sub-path; proxies differ in whether they strip it, so both work. */
 export function stripBasePath(path: string, prefix: string): string {
   if (!prefix || path === prefix) return prefix ? '/' : path;
@@ -108,6 +112,14 @@ export function createApp(app: AppContext) {
   h.onError(onError);
   h.use('*', securityHeaders(app));
   h.use('*', embedCors(app));
+  // Ahead of sign-in, MCP and every route that reads a body: nobody can make the server buffer more than this.
+  h.use(
+    '*',
+    bodyLimit({
+      maxSize: MAX_BODY,
+      onError: (c) => c.json({ error: 'request body is too large; the limit is 1 MB' }, 413),
+    }),
+  );
 
   h.get('/healthz', (c) => c.json({ ok: true }));
   h.get('/readyz', async (c) => {
