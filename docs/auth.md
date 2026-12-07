@@ -2,8 +2,9 @@
 
 ## Sign-in and roles
 
-Roles: **viewer** (read), **editor** (incidents, maintenance, run and pause checks), **admin** (monitors, users,
-notifier tests, plugin tests). Seeded users (`auth.users`) follow the config on every start.
+Roles: **viewer** (read), **editor** (incidents, postmortems, maintenance, templates, run and pause checks),
+**admin** (monitors, groups, push URLs, users, subscribers, the audit log, deleting incidents, notifier and plugin
+tests). Seeded users (`auth.users`) follow the config on every start.
 
 ```yaml
 auth:
@@ -39,8 +40,16 @@ MCP authorization requires HTTPS, so MCP is only available when `BASE_URL` is `h
 `localhost` / `127.0.0.1` URL for development). On a plain-HTTP `BASE_URL`, heartline starts with MCP off and
 logs a warning; `/mcp` answers 404. Set `MCP_ENABLED=false` to turn it off on purpose.
 
-| Tool                                                                                                                                                                                                                                                     | Needs |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| `list_services`, `get_service`, `uptime_report`, `list_incidents`, `get_incident`, `list_maintenance`, `list_monitors`, `list_plugins`, `list_notifiers`, `software_inventory`, `get_vulnerabilities`; resources `status://summary`, `status://software` | read  |
-| `create_incident`, `update_incident`, `edit_incident`, `schedule_maintenance`, `update_maintenance`, `delete_maintenance`, `run_check`, `set_paused`, `refresh_software`                                                                                 | write |
-| `create_monitor`, `update_monitor`, `delete_monitor`, `delete_incident`, `test_plugin`, `test_notifier`                                                                                                                                                  | admin |
+| Tool                                                                                                                             | Needs |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `list_services`, `get_service`, `uptime_report`, `list_groups`, `list_monitors`                                                  | read  |
+| `list_incidents`, `get_incident`, `list_maintenance`, `list_templates`                                                           | read  |
+| `list_plugins`, `list_notifiers`, `software_inventory`, `get_vulnerabilities`; resources `status://summary`, `status://software` | read  |
+| `create_incident`, `update_incident`, `edit_incident`, `set_postmortem`, `save_template`, `delete_template`                      | write |
+| `schedule_maintenance`, `update_maintenance`, `add_maintenance_update`, `delete_maintenance`                                     | write |
+| `run_check`, `set_paused`, `refresh_software`                                                                                    | write |
+| `create_monitor`, `update_monitor`, `delete_monitor`, `rotate_push_token`, `save_group`, `delete_group`                          | admin |
+| `delete_incident`, `list_subscribers`, `remove_subscriber`, `list_audit_log`, `test_plugin`, `test_notifier`                     | admin |
+
+`status:admin` can read every subscriber's e-mail address (`list_subscribers`) and the audit log; grant it only to
+clients that need it.

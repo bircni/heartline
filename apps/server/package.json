@@ -40,5 +40,16 @@
   },
   "engines": {
     "node": ">=26"
+  },
+  "nx": {
+    "targets": {
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/docs/*.md"
+        ]
+      }
+    }
   }
 }

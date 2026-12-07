@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Harness, BASE, harness } from './helpers.ts';
 
@@ -26,6 +28,8 @@ async function rpc(token: string, method: string, params: unknown = {}, id = 1) 
     : text;
   return { status: res.status, body: data ? JSON.parse(data) : null };
 }
+
+const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
 describe('MCP with API tokens', () => {
   it('lists tools and enforces scopes per tool', async () => {
@@ -141,6 +145,37 @@ describe('MCP with API tokens', () => {
     const meta = await (await h.request('/.well-known/oauth-protected-resource/mcp')).json();
     expect(meta.resource).toBe(`${BASE}/mcp`);
     expect(meta.scopes_supported).toContain('status:read');
+  });
+
+  it('documents every tool in docs/auth.md with the scope it needs', async () => {
+    // Each tool's handler starts with guard('<scope>', …).
+    const needs = Object.fromEntries(
+      read('../src/mcp/server.ts')
+        .split('server.registerTool(')
+        .slice(1)
+        .map((tool) => [/'(\w+)'/.exec(tool)?.[1], /guard\('(\w+)'/.exec(tool)?.[1]]),
+    );
+    const { token } = await (
+      await h.request('/api/v1/admin/tokens', {
+        method: 'POST',
+        cookie: await h.login(),
+        json: { name: 'mcp', scopes: ['admin'] },
+      })
+    ).json();
+    const listed = (await rpc(token, 'tools/list')).body.result.tools.map((t: { name: string }) => t.name);
+    expect(Object.keys(needs).toSorted()).toEqual(listed.toSorted());
+
+    const documented = Object.fromEntries(
+      read('../../../docs/auth.md')
+        .split('\n')
+        .filter((line) => line.startsWith('| `'))
+        .flatMap((line) => {
+          const [, tools = '', scope = ''] = line.split('|');
+          return [...tools.matchAll(/`(\w+)`/g)].map((m) => [m[1], scope.trim()]);
+        }),
+    );
+    // Strict: a guard the pattern above misses leaves an undefined scope, which toEqual would skip.
+    expect(documented).toStrictEqual(needs);
   });
 });
 
