@@ -15,10 +15,10 @@
     "format:check": "oxfmt --check"
   },
   "dependencies": {
-    "@better-auth/oauth-provider": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.30",
     "@heartline/shared": "workspace:*",
-    "@tanstack/react-query": "5.108.4",
-    "@tanstack/react-router": "^1.170.46",
+    "@tanstack/react-query": "5.108.7",
+    "@tanstack/react-router": "^1.171.0",
     "@visx/curve": "^4.0.0",
     "@visx/event": "^4.0.0",
     "@visx/group": "^4.0.0",
@@ -26,7 +26,7 @@
     "@visx/scale": "^4.0.0",
     "@visx/shape": "^4.0.0",
     "@visx/tooltip": "^4.0.0",
-    "better-auth": "1.7.29",
+    "better-auth": "1.7.30",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -37,10 +37,10 @@
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.0.1",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.0",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
   "nx": {
