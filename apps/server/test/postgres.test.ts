@@ -210,7 +210,7 @@ describe.skipIf(!docker && !process.env.CI)('postgres (container)', () => {
   it('works against real Postgres and elects exactly one scheduler leader', async () => {
     expect.hasAssertions();
     const { PostgreSqlContainer } = await import('@testcontainers/postgresql');
-    const container = await new PostgreSqlContainer('postgres:18-alpine').start();
+    const container = await new PostgreSqlContainer('postgres:19-alpine').start();
     try {
       await exercise(openDb(container.getConnectionUri()));
       const a = await harness(undefined, { db: openDb(container.getConnectionUri()) });
