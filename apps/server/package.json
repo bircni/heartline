@@ -25,7 +25,7 @@
     "better-auth": "1.7.31",
     "hono": "5.0.5",
     "kysely": "0.29.10",
-    "nodemailer": "^10.6.2",
+    "nodemailer": "^11.1.0",
     "pg": "^8.23.1",
     "rrule": "^2.8.1",
     "undici": "^8.14.1",
