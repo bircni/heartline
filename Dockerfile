@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.17
 ARG NODE_IMAGE=node:26-trixie-slim
-ARG PNPM_VERSION=12.16.1
+ARG PNPM_VERSION=12.30.1
 
 FROM ${NODE_IMAGE} AS base
 ARG PNPM_VERSION
