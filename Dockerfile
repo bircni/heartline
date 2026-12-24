@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.17
+# syntax=docker/dockerfile:1.29
 ARG NODE_IMAGE=node:26-trixie-slim
 ARG PNPM_VERSION=12.30.1
 
