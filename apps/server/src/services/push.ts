@@ -45,7 +45,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim
  * `summary` or an Alertmanager `commonAnnotations.summary`, `latencyMs` (or `ping`) and `version`. Query
  * parameters and a JSON body both work; the body wins.
  */
-export function parsePush(query: Record<string, string>, body: unknown): CheckOutcome {
+export function parsePush(query: Record<string, string | undefined>, body: unknown): CheckOutcome {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const annotations = (b.commonAnnotations ?? {}) as Record<string, unknown>;
   const raw = (str(b.status) ?? str(b.state) ?? query.status ?? query.state ?? 'up').toLowerCase();
